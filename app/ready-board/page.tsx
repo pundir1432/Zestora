@@ -74,6 +74,13 @@ export default function OrderReadyBoardPage() {
         </div>
 
         <div className="d-flex align-items-center gap-2 flex-wrap">
+          <Link
+            href="/queue-board"
+            className="btn btn-sm btn-brand text-white fw-bold d-flex align-items-center gap-1.5 shadow-sm px-3"
+            style={{ borderRadius: '8px' }}
+          >
+            <span>📺 The Amber Oak TV Queue Board</span>
+          </Link>
           {lastChimeToken && (
             <span className="badge bg-success text-white px-3 py-2 d-flex align-items-center gap-1 fs-6">
               <BiVolumeFull size={18} /> Ding! Token #{lastChimeToken} is READY!

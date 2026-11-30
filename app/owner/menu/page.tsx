@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { SAMPLE_MENU_ITEMS, MENU_CATEGORIES } from '@/data/menuData';
 import { MenuItem, MenuCategoryType, MenuCategory } from '@/types/menu';
@@ -222,6 +223,15 @@ export default function MenuManagementPage() {
         </div>
 
         <div className="d-flex align-items-center gap-2 flex-wrap">
+          <Link
+            href="/owner/recipes"
+            className="btn btn-outline-primary d-flex align-items-center gap-1.5 shadow-sm fw-semibold"
+            style={{ fontSize: '13px' }}
+          >
+            <BiTrendingUp size={18} />
+            <span>Recipe Costing &amp; BOM Simulator</span>
+          </Link>
+
           <button
             type="button"
             className="btn btn-outline-secondary d-flex align-items-center gap-1 shadow-sm"

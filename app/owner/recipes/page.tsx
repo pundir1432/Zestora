@@ -1,537 +1,729 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import DashboardLayout from '@/components/layout/DashboardLayout';
-import { SAMPLE_RECIPE_COSTING } from '@/data/saasData';
-import { RecipeDetail, RecipeIngredientCost } from '@/types/saas';
-import { formatCurrency, formatNumber } from '@/utils/formatters';
+import Link from 'next/link';
+import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import {
   BiDish,
   BiPlus,
-  BiSearch,
-  BiPieChartAlt2,
+  BiRefresh,
+  BiPrinter,
   BiTrendingUp,
-  BiInfoCircle,
+  BiTrendingDown,
   BiCheckCircle,
-  BiTrash,
+  BiSliderAlt,
   BiEdit,
-  BiDetail,
+  BiTrash,
+  BiInfoCircle,
+  BiCheckShield,
+  BiCheck,
 } from 'react-icons/bi';
 
-export default function BusinessOwnerRecipesPage() {
-  const [recipes, setRecipes] = useState<RecipeDetail[]>(SAMPLE_RECIPE_COSTING);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('All');
-  const [selectedRecipe, setSelectedRecipe] = useState<RecipeDetail | null>(recipes[0] || null);
-  const [showAddModal, setShowAddModal] = useState(false);
+interface BomItem {
+  id: string;
+  name: string;
+  spec: string;
+  category: string;
+  batchQty: number;
+  unit: string;
+  unitCost: number;
+  stockQty: number;
+  stockStatus: 'Sufficient' | 'Low' | 'In Stock';
+  trend: string;
+  trendDir: 'up' | 'down' | 'flat';
+}
 
-  // New Recipe Form
-  const [newDishName, setNewDishName] = useState('');
-  const [newCategory, setNewCategory] = useState('Main Course');
-  const [newSellingPrice, setNewSellingPrice] = useState(300);
-  const [newPrepTime, setNewPrepTime] = useState(15);
-  const [newIsVeg, setNewIsVeg] = useState(true);
-  const [recipeIngredients, setRecipeIngredients] = useState<RecipeIngredientCost[]>([
-    { ingredientId: 'ing-1', name: 'Fresh Paneer', quantity: 0.2, unit: 'kg', costPerUnit: 340, totalCost: 68 },
-    { ingredientId: 'ing-2', name: 'Butter Glaze', quantity: 0.02, unit: 'kg', costPerUnit: 480, totalCost: 9.6 },
-  ]);
+const INITIAL_BOM_ITEMS: BomItem[] = [
+  {
+    id: 'ing-1',
+    name: 'Fresh Boneless Chicken Breast',
+    spec: 'Skinless, cleaned cubes (25mm)',
+    category: 'Poultry',
+    batchQty: 2.5,
+    unit: 'kg',
+    unitCost: 280,
+    stockQty: 42,
+    stockStatus: 'Sufficient',
+    trend: '+2.1%',
+    trendDir: 'up',
+  },
+  {
+    id: 'ing-2',
+    name: 'Amul Salted Butter',
+    spec: 'Pasteurized table butter slab',
+    category: 'Dairy',
+    batchQty: 0.4,
+    unit: 'kg',
+    unitCost: 560,
+    stockQty: 18,
+    stockStatus: 'Sufficient',
+    trend: '0.0%',
+    trendDir: 'flat',
+  },
+  {
+    id: 'ing-3',
+    name: 'Rich Fresh Cream',
+    spec: '25% Milk Fat double cream',
+    category: 'Dairy',
+    batchQty: 0.3,
+    unit: 'kg',
+    unitCost: 220,
+    stockQty: 8,
+    stockStatus: 'Low',
+    trend: '-1.5%',
+    trendDir: 'down',
+  },
+  {
+    id: 'ing-4',
+    name: 'Makhani Gravy Base Paste',
+    spec: 'In-House Chef Blend (batch 12)',
+    category: 'Prep Base',
+    batchQty: 1.8,
+    unit: 'kg',
+    unitCost: 120,
+    stockQty: 15,
+    stockStatus: 'Sufficient',
+    trend: '+0.5%',
+    trendDir: 'up',
+  },
+  {
+    id: 'ing-5',
+    name: 'Kasuri Methi & Whole Spices',
+    spec: 'A-Grade hand crushed nagori',
+    category: 'Pantry',
+    batchQty: 0.05,
+    unit: 'kg',
+    unitCost: 480,
+    stockQty: 4,
+    stockStatus: 'Sufficient',
+    trend: '0.0%',
+    trendDir: 'flat',
+  },
+  {
+    id: 'ing-6',
+    name: 'Eco Bag Seal & Foil Box Packaging',
+    spec: 'Tamper-evident heat sealed carry pack',
+    category: 'Packaging',
+    batchQty: 10.0,
+    unit: 'pcs',
+    unitCost: 12,
+    stockQty: 350,
+    stockStatus: 'In Stock',
+    trend: '0.0%',
+    trendDir: 'flat',
+  },
+];
 
-  const filteredRecipes = useMemo(() => {
-    return recipes.filter((r) => {
-      const matchSearch =
-        r.dishName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        r.category.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchCat = categoryFilter === 'All' || r.category === categoryFilter;
-      return matchSearch && matchCat;
-    });
-  }, [recipes, searchTerm, categoryFilter]);
+export default function MenuEngineeringRecipeCosting() {
+  const [bomItems, setBomItems] = useState<BomItem[]>(INITIAL_BOM_ITEMS);
+  const [sellingPrice, setSellingPrice] = useState<number>(340);
+  const [costShockPct, setCostShockPct] = useState<number>(0);
+  const [monthlyVolume, setMonthlyVolume] = useState<number>(1800);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const avgFoodCost = useMemo(() => {
-    if (recipes.length === 0) return 0;
-    const sum = recipes.reduce((acc, r) => acc + r.foodCostPercentage, 0);
-    return (sum / recipes.length).toFixed(1);
-  }, [recipes]);
+  const batchPax = 10;
 
-  const handleUpdateIngRow = (idx: number, field: keyof RecipeIngredientCost, val: any) => {
-    setRecipeIngredients((prev) => {
-      const copy = [...prev];
-      copy[idx] = { ...copy[idx], [field]: val };
-      if (field === 'quantity' || field === 'costPerUnit') {
-        const q = Number(copy[idx].quantity) || 0;
-        const c = Number(copy[idx].costPerUnit) || 0;
-        copy[idx].totalCost = Math.round(q * c * 100) / 100;
-      }
-      return copy;
-    });
+  const showNotification = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const handleAddIngRow = () => {
-    setRecipeIngredients((prev) => [
-      ...prev,
-      { ingredientId: `ing-${Date.now()}`, name: '', quantity: 0.1, unit: 'kg', costPerUnit: 100, totalCost: 10 },
-    ]);
-  };
+  // Base raw materials batch cost
+  const rawBatchCost = useMemo(() => {
+    return bomItems.reduce((acc, it) => acc + it.batchQty * it.unitCost, 0);
+  }, [bomItems]);
 
-  const handleRemoveIngRow = (idx: number) => {
-    if (recipeIngredients.length > 1) {
-      setRecipeIngredients((prev) => prev.filter((_, i) => i !== idx));
+  // Portion cost after cost shock slider
+  const portionCost = useMemo(() => {
+    const adjustedBatch = rawBatchCost * (1 + costShockPct / 100);
+    return Math.round((adjustedBatch / batchPax) * 100) / 100;
+  }, [rawBatchCost, costShockPct, batchPax]);
+
+  // Food cost %
+  const foodCostPct = useMemo(() => {
+    if (sellingPrice <= 0) return 0;
+    return Math.round((portionCost / sellingPrice) * 1000) / 10;
+  }, [portionCost, sellingPrice]);
+
+  // Gross Margin Contribution (excl 5% GST plate deduction)
+  const netRevenuePerPlate = useMemo(() => {
+    return Math.round((sellingPrice / 1.05) * 100) / 100;
+  }, [sellingPrice]);
+
+  const grossMarginContribution = useMemo(() => {
+    return Math.max(0, Math.round((netRevenuePerPlate - portionCost) * 100) / 100);
+  }, [netRevenuePerPlate, portionCost]);
+
+  const grossMarginPct = useMemo(() => {
+    if (sellingPrice <= 0) return 0;
+    return Math.round((grossMarginContribution / sellingPrice) * 1000) / 10;
+  }, [grossMarginContribution, sellingPrice]);
+
+  // Projected Monthly Gross Profit
+  const monthlyGrossProfit = useMemo(() => {
+    return Math.round(grossMarginContribution * monthlyVolume);
+  }, [grossMarginContribution, monthlyVolume]);
+
+  // BCG Matrix Classification
+  const bcgStatus = useMemo(() => {
+    if (foodCostPct <= 30 && monthlyVolume >= 1200) {
+      return { title: 'STAR ITEM', desc: 'High Margin & High Volume. Guard recipe spec & display prominently.', color: '#10B981', badge: '★ BCG: STAR ITEM' };
     }
-  };
+    if (foodCostPct > 30 && monthlyVolume >= 1200) {
+      return { title: 'CASH COW', desc: 'High Volume but low margin. Consider small price bump or supplier renegotiation.', color: '#F59E0B', badge: '🐄 BCG: CASH COW' };
+    }
+    if (foodCostPct <= 30 && monthlyVolume < 1200) {
+      return { title: 'PUZZLE / QUESTION MARK', desc: 'Great margin but low volume. Feature in combos & chef specials.', color: '#6366F1', badge: '❓ BCG: PUZZLE' };
+    }
+    return { title: 'DOG ITEM', desc: 'Low Margin & Low Volume. Candidate for menu removal.', color: '#EF4444', badge: '⚠️ BCG: UNDERPERFORMING' };
+  }, [foodCostPct, monthlyVolume]);
 
-  const calculatedRawCost = useMemo(() => {
-    return recipeIngredients.reduce((acc, it) => acc + (it.totalCost || 0), 0);
-  }, [recipeIngredients]);
-
-  const calculatedFoodCostPct = useMemo(() => {
-    if (!newSellingPrice || newSellingPrice === 0) return 0;
-    return ((calculatedRawCost / newSellingPrice) * 100).toFixed(1);
-  }, [calculatedRawCost, newSellingPrice]);
-
-  const handleSaveRecipe = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newDishName.trim()) return;
-
-    const rawCost = Math.round(calculatedRawCost * 100) / 100;
-    const fcPct = Number(calculatedFoodCostPct);
-    const profitMargin = Math.round((100 - fcPct) * 100) / 100;
-
-    const newRec: RecipeDetail = {
-      id: `rcp-${Date.now()}`,
-      menuItemId: `mi-${Date.now()}`,
-      dishName: newDishName,
-      category: newCategory,
-      sellingPrice: Number(newSellingPrice),
-      isVeg: newIsVeg,
-      preparationTimeMinutes: Number(newPrepTime),
-      totalRawCost: rawCost,
-      foodCostPercentage: fcPct,
-      profitMargin,
-      ingredients: recipeIngredients,
+  const handleAddIngredient = () => {
+    const newItem: BomItem = {
+      id: `ing-${Date.now()}`,
+      name: 'Ginger Garlic Infusion Paste',
+      spec: 'Fresh paste with cold pressed mustard oil',
+      category: 'Prep Base',
+      batchQty: 0.2,
+      unit: 'kg',
+      unitCost: 160,
+      stockQty: 10,
+      stockStatus: 'Sufficient',
+      trend: '0.0%',
+      trendDir: 'flat',
     };
-
-    setRecipes([newRec, ...recipes]);
-    setSelectedRecipe(newRec);
-    setShowAddModal(false);
+    setBomItems([...bomItems, newItem]);
+    showNotification('Added ingredient: Ginger Garlic Infusion Paste');
   };
 
-  const getCostBadge = (pct: number) => {
-    if (pct <= 28) {
-      return <span className="badge bg-success-subtle text-success border border-success-subtle">{pct}% (High Margin)</span>;
-    } else if (pct <= 34) {
-      return <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">{pct}% (Healthy)</span>;
-    } else {
-      return <span className="badge bg-danger-subtle text-danger border border-danger-subtle">{pct}% (High Cost Alert)</span>;
-    }
+  const handleRemoveIngredient = (id: string) => {
+    if (bomItems.length <= 1) return;
+    setBomItems(bomItems.filter(item => item.id !== id));
+    showNotification('Ingredient removed from recipe BOM');
   };
 
   return (
-    <DashboardLayout allowedRoles={['restaurant_owner', 'branch_manager', 'kitchen_staff']}>
-      <div className="container-fluid p-0">
-        {/* Header */}
-        <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+    <DashboardLayout allowedRoles={['restaurant_owner', 'super_admin', 'branch_manager']}>
+      <div
+        className="min-vh-100 p-2 p-md-4 rounded-4"
+        style={{
+          backgroundColor: '#070D18',
+          color: '#E2E8F0',
+          fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
+        }}
+      >
+        {/* Toast Alert */}
+        {toastMessage && (
+          <div
+            className="position-fixed top-0 start-50 translate-middle-x mt-4 px-4 py-2 rounded-pill shadow-lg border border-emerald-500 text-white d-flex align-items-center gap-2"
+            style={{
+              backgroundColor: 'rgba(16, 185, 129, 0.95)',
+              zIndex: 9999,
+              backdropFilter: 'blur(8px)',
+              fontSize: '13px',
+              fontWeight: 600,
+            }}
+          >
+            <BiCheckCircle size={18} />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+
+        {/* Section Title & Subtitle matching Image 4 */}
+        <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-4">
           <div>
-            <h1 className="h3 fw-bold text-dark mb-1">Recipe & Food Costing Studio</h1>
-            <p className="text-muted small mb-0">
-              Map dish ingredients down to grams and ml, audit portion costs, and track real-time food cost % against target profitability.
+            <div className="d-flex align-items-center gap-2 mb-1">
+              <span
+                className="d-inline-block rounded-circle"
+                style={{ width: '8px', height: '8px', backgroundColor: '#10B981', boxShadow: '0 0 10px #10B981' }}
+              />
+              <span className="fw-bold tracking-wider" style={{ fontSize: '11px', color: '#10B981', letterSpacing: '1px' }}>
+                TELEMETRY LIVE FEED &bull; DISH_BOM: BTR-CHK-702
+              </span>
+            </div>
+            <h1 className="fw-bold text-white mb-1" style={{ fontSize: '28px', letterSpacing: '-0.5px' }}>
+              Menu Engineering &amp; Recipe Costing
+            </h1>
+            <p className="mb-0" style={{ fontSize: '13px', color: '#94A3B8' }}>
+              Theoretical Bill of Materials (BOM), variance tracking, and real-time What-If margin sensitivity simulator.
             </p>
           </div>
-          <div>
-            <button
-              className="btn btn-primary btn-sm d-flex align-items-center gap-2"
-              onClick={() => setShowAddModal(true)}
+
+          <div className="d-flex align-items-center gap-2">
+            <Link
+              href="/owner/dashboard"
+              className="btn btn-sm px-3 py-1.5 rounded-3 fw-semibold text-white"
+              style={{ backgroundColor: '#131B2E', border: '1px solid #23314E', fontSize: '12px' }}
             >
-              <BiPlus size={18} /> Add Dish Recipe
+              &larr; Back to Sales Intel
+            </Link>
+            <button
+              type="button"
+              onClick={() => showNotification('Recipe exported to Food Safety & Kitchen Prep Sheet PDF')}
+              className="btn btn-sm d-flex align-items-center gap-1.5 px-3 py-1.5 rounded-3 fw-semibold text-white"
+              style={{ backgroundColor: '#4F46E5', border: 'none', fontSize: '12px' }}
+            >
+              <BiPrinter size={15} />
+              <span>Export Recipe Spec</span>
             </button>
           </div>
         </div>
 
-        {/* Stats Row */}
+        {/* Dish Identity Card Banner */}
+        <div
+          className="p-4 rounded-4 mb-4"
+          style={{
+            backgroundColor: '#0D1424',
+            border: '1px solid #1E293B',
+          }}
+        >
+          <div className="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
+            <div>
+              <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
+                <span
+                  className="badge px-2.5 py-1 rounded-pill fw-bold"
+                  style={{ backgroundColor: 'rgba(230, 57, 70, 0.18)', color: '#FF6B6B', fontSize: '11px' }}
+                >
+                  Clay Oven &bull; Main
+                </span>
+                <span
+                  className="badge px-2.5 py-1 rounded-pill fw-bold"
+                  style={{ backgroundColor: 'rgba(16, 185, 129, 0.18)', color: '#10B981', fontSize: '11px' }}
+                >
+                  {bcgStatus.badge}
+                </span>
+                <span className="badge px-2.5 py-1 rounded-pill fw-semibold" style={{ backgroundColor: '#1E293B', color: '#94A3B8', fontSize: '11px' }}>
+                  Rev v4.2
+                </span>
+                <span className="badge px-2.5 py-1 rounded-pill font-monospace" style={{ backgroundColor: '#131B2E', color: '#64748B', fontSize: '11px' }}>
+                  SKU: BTR-CHK-702
+                </span>
+              </div>
+              <h2 className="fw-bold text-white mb-1" style={{ fontSize: '24px' }}>
+                Butter Chicken Combo Box
+              </h2>
+              <p className="mb-0" style={{ fontSize: '12.5px', color: '#94A3B8' }}>
+                Standard portions include 2 Rumali Rotis + 150g Jeera Basmati Pulao + Pickled Pearl Onions.
+              </p>
+            </div>
+
+            <div className="d-flex align-items-center gap-4 flex-wrap">
+              <div className="p-3 rounded-3" style={{ backgroundColor: '#090F1E', border: '1px solid #1E293B' }}>
+                <div style={{ fontSize: '11px', color: '#64748B' }}>STANDARD BATCH</div>
+                <div className="fw-bold text-white" style={{ fontSize: '16px' }}>10 Pax Standard</div>
+              </div>
+              <div className="p-3 rounded-3" style={{ backgroundColor: '#090F1E', border: '1px solid #1E293B' }}>
+                <div style={{ fontSize: '11px', color: '#64748B' }}>TARGET FOOD COST</div>
+                <div className="fw-bold text-emerald-400" style={{ fontSize: '16px', color: '#10B981' }}>&le; 28.0%</div>
+              </div>
+              <div className="p-3 rounded-3" style={{ backgroundColor: '#090F1E', border: '1px solid #1E293B' }}>
+                <div style={{ fontSize: '11px', color: '#64748B' }}>ACTUAL FOOD COST</div>
+                <div className="fw-bold" style={{ fontSize: '16px', color: foodCostPct <= 28.5 ? '#10B981' : '#F59E0B' }}>
+                  {foodCostPct}%
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddIngredient}
+                className="btn btn-sm d-flex align-items-center gap-1.5 px-3 py-2 rounded-3 fw-semibold text-white"
+                style={{ backgroundColor: '#10B981', border: 'none', fontSize: '12.5px' }}
+              >
+                <BiPlus size={16} />
+                <span>Add Ingredient</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 4 Metric Cards matching Image 4 */}
         <div className="row g-3 mb-4">
-          <div className="col-12 col-sm-4">
-            <div className="card border-0 shadow-sm rounded-3 p-3 bg-white h-100">
+          {/* Card 1: Selling Price */}
+          <div className="col-12 col-sm-6 col-xl-3">
+            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
               <div className="d-flex align-items-center justify-content-between mb-2">
-                <span className="text-muted small fw-medium">Configured Recipes</span>
-                <span className="p-2 rounded bg-primary-subtle text-primary">
-                  <BiDish size={20} />
+                <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
+                  Selling Price (Menu)
+                </span>
+                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(99, 102, 241, 0.15)', color: '#818CF8', fontSize: '11px' }}>
+                  Tier A
                 </span>
               </div>
-              <h3 className="fw-bold mb-1">{recipes.length} Standardized Dishes</h3>
-              <span className="text-muted small">Auto-deducted from inventory upon KOT</span>
+              <div className="d-flex align-items-baseline gap-2 mb-1">
+                <span className="fw-bold text-white" style={{ fontSize: '28px' }}>
+                  ₹{sellingPrice.toFixed(2)}
+                </span>
+                <span style={{ fontSize: '11px', color: '#64748B' }}>excl 5% GST</span>
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#94A3B8' }}>
+                Net Rev: ₹{netRevenuePerPlate.toFixed(2)} &bull; Plate Overhead: ₹12
+              </div>
             </div>
           </div>
 
-          <div className="col-12 col-sm-4">
-            <div className="card border-0 shadow-sm rounded-3 p-3 bg-white h-100">
+          {/* Card 2: Theoretical Food Cost */}
+          <div className="col-12 col-sm-6 col-xl-3">
+            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
               <div className="d-flex align-items-center justify-content-between mb-2">
-                <span className="text-muted small fw-medium">Average Menu Food Cost %</span>
-                <span className="p-2 rounded bg-success-subtle text-success">
-                  <BiPieChartAlt2 size={20} />
+                <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
+                  Theoretical Food Cost
+                </span>
+                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10B981', fontSize: '11px' }}>
+                  {foodCostPct}% of Menu
                 </span>
               </div>
-              <h3 className="fw-bold mb-1">{avgFoodCost}%</h3>
-              <span className="text-success small fw-medium">Under the 32.0% industry target threshold</span>
+              <div className="d-flex align-items-baseline gap-2 mb-1">
+                <span className="fw-bold text-white" style={{ fontSize: '28px' }}>
+                  ₹{portionCost.toFixed(2)}
+                </span>
+                <span style={{ fontSize: '11px', color: '#64748B' }}>Per Portion</span>
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#94A3B8' }}>
+                Target Threshold: &lt;28.5% &bull; Controlled
+              </div>
             </div>
           </div>
 
-          <div className="col-12 col-sm-4">
-            <div className="card border-0 shadow-sm rounded-3 p-3 bg-white h-100">
+          {/* Card 3: Gross Margin Contribution */}
+          <div className="col-12 col-sm-6 col-xl-3">
+            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
               <div className="d-flex align-items-center justify-content-between mb-2">
-                <span className="text-muted small fw-medium">Average Gross Margin</span>
-                <span className="p-2 rounded bg-warning-subtle text-warning-emphasis">
-                  <BiTrendingUp size={20} />
+                <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
+                  Gross Margin Contribution
+                </span>
+                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10B981', fontSize: '11px' }}>
+                  {grossMarginPct}% Margin
                 </span>
               </div>
-              <h3 className="fw-bold mb-1">{(100 - Number(avgFoodCost)).toFixed(1)}%</h3>
-              <span className="text-muted small">Healthy contribution towards fixed overheads</span>
+              <div className="d-flex align-items-baseline gap-2 mb-1">
+                <span className="fw-bold text-white" style={{ fontSize: '28px' }}>
+                  ₹{grossMarginContribution.toFixed(2)}
+                </span>
+                <span style={{ fontSize: '11px', color: '#10B981', fontWeight: 600 }}>High Yield</span>
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#94A3B8' }}>
+                Net of GST &amp; Plate Packaging
+              </div>
+            </div>
+          </div>
+
+          {/* Card 4: Wastage Variance */}
+          <div className="col-12 col-sm-6 col-xl-3">
+            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center justify-content-between mb-2">
+                <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
+                  Wastage &amp; Shrinkage Variance
+                </span>
+                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#F59E0B', fontSize: '11px' }}>
+                  +0.9% Deviation
+                </span>
+              </div>
+              <div className="d-flex align-items-baseline gap-2 mb-1">
+                <span className="fw-bold text-white" style={{ fontSize: '28px' }}>
+                  +₹3.10
+                </span>
+                <span style={{ fontSize: '11px', color: '#64748B' }}>Per Portion</span>
+              </div>
+              <div style={{ fontSize: '11.5px', color: '#94A3B8' }}>
+                Variance vs Ideal Prep Batch &bull; Acceptable
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Two-Column Explorer: Left List, Right Recipe Breakdown */}
-        <div className="row g-4">
-          {/* Left: Recipe List */}
-          <div className="col-12 col-lg-5">
-            <div className="card border-0 shadow-sm rounded-3 bg-white h-100">
-              <div className="card-header bg-white border-bottom p-3">
-                <div className="input-group input-group-sm mb-2">
-                  <span className="input-group-text bg-white border-end-0 text-muted">
-                    <BiSearch />
+        {/* Main Section: BOM Table & Interactive Margin Simulator */}
+        <div className="row g-4 mb-4">
+          {/* Left Column: Recipe BOM Table */}
+          <div className="col-12 col-xl-8">
+            <div className="p-4 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center justify-content-between mb-3">
+                <div>
+                  <h3 className="fw-bold text-white mb-0" style={{ fontSize: '16px' }}>
+                    Recipe Bill of Materials (BOM) &bull; 10 Pax Batch
+                  </h3>
+                  <p className="mb-0" style={{ fontSize: '12px', color: '#64748B' }}>
+                    Live vendor linked costing with automatic inventory stock depletion on KDS dispatch.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => showNotification('BOM synchronized with live central commissary rates')}
+                  className="btn btn-sm d-flex align-items-center gap-1 text-white px-2.5 py-1 rounded-2"
+                  style={{ backgroundColor: '#131B2E', border: '1px solid #23314E', fontSize: '11.5px' }}
+                >
+                  <BiRefresh size={14} />
+                  <span>Sync Rates</span>
+                </button>
+              </div>
+
+              {/* Table */}
+              <div className="table-responsive">
+                <table className="table table-dark table-hover align-middle mb-0" style={{ backgroundColor: 'transparent' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid #1E293B', fontSize: '11px', color: '#64748B', textTransform: 'uppercase' }}>
+                      <th className="py-2.5">Ingredient &amp; Spec</th>
+                      <th className="py-2.5">Category</th>
+                      <th className="py-2.5 text-center">Batch Qty</th>
+                      <th className="py-2.5 text-end">Unit Cost</th>
+                      <th className="py-2.5 text-end">Ext. Cost</th>
+                      <th className="py-2.5 text-center">Stock</th>
+                      <th className="py-2.5 text-center">30D Trend</th>
+                      <th className="py-2.5 text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bomItems.map((item) => {
+                      const extCost = item.batchQty * item.unitCost;
+                      return (
+                        <tr key={item.id} style={{ borderBottom: '1px solid #141D30', fontSize: '12.5px' }}>
+                          <td className="py-3">
+                            <div className="fw-bold text-white">{item.name}</div>
+                            <div style={{ fontSize: '11px', color: '#64748B' }}>{item.spec}</div>
+                          </td>
+                          <td>
+                            <span className="badge px-2 py-0.5 rounded font-monospace" style={{ backgroundColor: '#131B2E', color: '#94A3B8', fontSize: '10.5px' }}>
+                              {item.category}
+                            </span>
+                          </td>
+                          <td className="text-center font-monospace">
+                            {item.batchQty.toFixed(2)} {item.unit}
+                          </td>
+                          <td className="text-end font-monospace">
+                            ₹{item.unitCost.toFixed(2)}/{item.unit}
+                          </td>
+                          <td className="text-end font-monospace fw-bold text-white">
+                            ₹{extCost.toFixed(2)}
+                          </td>
+                          <td className="text-center">
+                            <span
+                              className="badge px-2 py-0.5 rounded-pill"
+                              style={{
+                                backgroundColor:
+                                  item.stockStatus === 'Low'
+                                    ? 'rgba(239, 68, 68, 0.15)'
+                                    : 'rgba(16, 185, 129, 0.15)',
+                                color: item.stockStatus === 'Low' ? '#EF4444' : '#10B981',
+                                fontSize: '10px',
+                              }}
+                            >
+                              {item.stockQty} {item.unit} ({item.stockStatus})
+                            </span>
+                          </td>
+                          <td className="text-center font-monospace" style={{ fontSize: '11px' }}>
+                            <span
+                              style={{
+                                color:
+                                  item.trendDir === 'up'
+                                    ? '#EF4444'
+                                    : item.trendDir === 'down'
+                                    ? '#10B981'
+                                    : '#94A3B8',
+                              }}
+                            >
+                              {item.trend} {item.trendDir === 'up' ? '↗' : item.trendDir === 'down' ? '↘' : '→'}
+                            </span>
+                          </td>
+                          <td className="text-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveIngredient(item.id)}
+                              className="btn btn-sm p-1 text-danger border-0 bg-transparent"
+                              title="Remove item"
+                            >
+                              <BiTrash size={16} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{ borderTop: '2px solid #23314E', fontSize: '13px' }}>
+                      <td colSpan={4} className="py-3 fw-bold text-white text-uppercase" style={{ letterSpacing: '0.5px' }}>
+                        Total 10 Pax Batch Cost &bull; Per Portion Standard
+                      </td>
+                      <td className="py-3 text-end font-monospace fw-bold text-emerald-400" style={{ fontSize: '15px', color: '#10B981' }}>
+                        ₹{rawBatchCost.toFixed(2)}
+                      </td>
+                      <td colSpan={3} className="py-3 text-end">
+                        <span className="badge px-3 py-1.5 rounded-pill fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.2)', color: '#10B981', fontSize: '12px' }}>
+                          ₹{(rawBatchCost / batchPax).toFixed(2)} / Portion
+                        </span>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Interactive What-If Margin Simulator */}
+          <div className="col-12 col-xl-4">
+            <div className="p-4 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center gap-2 mb-1">
+                <span className="p-1 rounded bg-indigo-500 bg-opacity-20 text-indigo-400">
+                  <BiSliderAlt size={18} style={{ color: '#818CF8' }} />
+                </span>
+                <h3 className="fw-bold text-white mb-0" style={{ fontSize: '16px' }}>
+                  What-If Margin Simulator
+                </h3>
+              </div>
+              <p className="mb-4" style={{ fontSize: '12px', color: '#64748B' }}>
+                Test price adjustments and commodity cost fluctuations in real-time.
+              </p>
+
+              {/* Slider 1: Selling Price */}
+              <div className="mb-4">
+                <div className="d-flex justify-content-between align-items-center mb-1.5">
+                  <span className="fw-semibold text-white" style={{ fontSize: '12.5px' }}>
+                    Menu Selling Price
                   </span>
-                  <input
-                    type="text"
-                    className="form-control border-start-0"
-                    placeholder="Search dishes or categories..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                  />
+                  <span className="fw-bold font-monospace text-emerald-400" style={{ fontSize: '14px', color: '#10B981' }}>
+                    ₹{sellingPrice}
+                  </span>
                 </div>
-                <div className="d-flex gap-1 overflow-auto">
-                  {['All', 'Main Course', 'Biryani & Rice', 'Beverages', 'Pizza', 'Breads'].map((cat) => (
-                    <button
-                      key={cat}
-                      className={`btn btn-xs py-1 px-2 ${
-                        categoryFilter === cat ? 'btn-primary' : 'btn-outline-secondary'
-                      }`}
-                      style={{ fontSize: '11px', whiteSpace: 'nowrap' }}
-                      onClick={() => setCategoryFilter(cat)}
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                <input
+                  type="range"
+                  min="260"
+                  max="460"
+                  step="5"
+                  value={sellingPrice}
+                  onChange={(e) => setSellingPrice(Number(e.target.value))}
+                  className="form-range"
+                  style={{ accentColor: '#10B981' }}
+                />
+                <div className="d-flex justify-content-between" style={{ fontSize: '10.5px', color: '#64748B' }}>
+                  <span>₹260 (Discount)</span>
+                  <span>₹340 (Standard)</span>
+                  <span>₹460 (Premium)</span>
                 </div>
               </div>
-              <div className="card-body p-0">
-                <div className="list-group list-group-flush">
-                  {filteredRecipes.map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      className={`list-group-item list-group-item-action p-3 text-start border-bottom ${
-                        selectedRecipe?.id === r.id ? 'bg-light border-primary' : ''
-                      }`}
-                      onClick={() => setSelectedRecipe(r)}
-                    >
-                      <div className="d-flex justify-content-between align-items-center mb-1">
-                        <span className="fw-bold text-dark">{r.dishName}</span>
-                        <span className="fw-bold text-primary" suppressHydrationWarning>₹{formatNumber(r.sellingPrice)}</span>
-                      </div>
-                      <div className="d-flex justify-content-between align-items-center small text-muted">
-                        <span>{r.category} • {r.ingredients.length} raw ingredients</span>
-                        <span>{getCostBadge(r.foodCostPercentage)}</span>
-                      </div>
-                    </button>
-                  ))}
+
+              {/* Slider 2: Raw Material Cost Shock */}
+              <div className="mb-4">
+                <div className="d-flex justify-content-between align-items-center mb-1.5">
+                  <span className="fw-semibold text-white" style={{ fontSize: '12.5px' }}>
+                    Ingredient Cost Shock
+                  </span>
+                  <span
+                    className="fw-bold font-monospace"
+                    style={{
+                      fontSize: '14px',
+                      color: costShockPct > 0 ? '#EF4444' : costShockPct < 0 ? '#10B981' : '#94A3B8',
+                    }}
+                  >
+                    {costShockPct > 0 ? `+${costShockPct}%` : `${costShockPct}%`}
+                  </span>
                 </div>
+                <input
+                  type="range"
+                  min="-20"
+                  max="30"
+                  step="1"
+                  value={costShockPct}
+                  onChange={(e) => setCostShockPct(Number(e.target.value))}
+                  className="form-range"
+                  style={{ accentColor: costShockPct > 0 ? '#EF4444' : '#10B981' }}
+                />
+                <div className="d-flex justify-content-between" style={{ fontSize: '10.5px', color: '#64748B' }}>
+                  <span>-20% Deflation</span>
+                  <span>0% Neutral</span>
+                  <span>+30% Inflation</span>
+                </div>
+              </div>
+
+              {/* Slider 3: Monthly Volume */}
+              <div className="mb-4">
+                <div className="d-flex justify-content-between align-items-center mb-1.5">
+                  <span className="fw-semibold text-white" style={{ fontSize: '12.5px' }}>
+                    Monthly Covers / Volume
+                  </span>
+                  <span className="fw-bold font-monospace text-indigo-400" style={{ fontSize: '14px', color: '#818CF8' }}>
+                    {monthlyVolume.toLocaleString()} orders
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="500"
+                  max="3500"
+                  step="50"
+                  value={monthlyVolume}
+                  onChange={(e) => setMonthlyVolume(Number(e.target.value))}
+                  className="form-range"
+                  style={{ accentColor: '#818CF8' }}
+                />
+                <div className="d-flex justify-content-between" style={{ fontSize: '10.5px', color: '#64748B' }}>
+                  <span>500 (Off-season)</span>
+                  <span>1,800 (Avg)</span>
+                  <span>3,500 (Peak Festival)</span>
+                </div>
+              </div>
+
+              {/* Real-time simulation feedback card */}
+              <div className="p-3.5 rounded-3 mb-3" style={{ backgroundColor: '#090F1E', border: '1px solid #182236' }}>
+                <div className="fw-bold text-uppercase mb-2" style={{ fontSize: '11px', color: '#64748B', letterSpacing: '0.5px' }}>
+                  Simulated Profitability Impact
+                </div>
+
+                <div className="d-flex justify-content-between align-items-center py-1 border-bottom border-secondary border-opacity-20" style={{ fontSize: '12px' }}>
+                  <span style={{ color: '#94A3B8' }}>Portion Raw Cost:</span>
+                  <span className="font-monospace fw-bold text-white">₹{portionCost.toFixed(2)}</span>
+                </div>
+
+                <div className="d-flex justify-content-between align-items-center py-1 border-bottom border-secondary border-opacity-20" style={{ fontSize: '12px' }}>
+                  <span style={{ color: '#94A3B8' }}>Simulated Food Cost %:</span>
+                  <span
+                    className="font-monospace fw-bold"
+                    style={{ color: foodCostPct <= 28.5 ? '#10B981' : '#F59E0B' }}
+                  >
+                    {foodCostPct}%
+                  </span>
+                </div>
+
+                <div className="d-flex justify-content-between align-items-center py-1 border-bottom border-secondary border-opacity-20" style={{ fontSize: '12px' }}>
+                  <span style={{ color: '#94A3B8' }}>Gross Margin / Plate:</span>
+                  <span className="font-monospace fw-bold text-emerald-400" style={{ color: '#10B981' }}>
+                    ₹{grossMarginContribution.toFixed(2)} ({grossMarginPct}%)
+                  </span>
+                </div>
+
+                <div className="d-flex justify-content-between align-items-center pt-2" style={{ fontSize: '12px' }}>
+                  <span className="fw-bold text-white">Projected Monthly Profit:</span>
+                  <span className="font-monospace fw-bold" style={{ fontSize: '15px', color: '#10B981' }}>
+                    ₹{(monthlyGrossProfit / 100000).toFixed(2)}L
+                  </span>
+                </div>
+              </div>
+
+              {/* BCG Classification Box */}
+              <div
+                className="p-3 rounded-3"
+                style={{
+                  backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                  border: `1px solid ${bcgStatus.color}40`,
+                }}
+              >
+                <div className="d-flex align-items-center gap-2 mb-1">
+                  <span className="fw-bold" style={{ color: bcgStatus.color, fontSize: '12.5px' }}>
+                    {bcgStatus.badge}
+                  </span>
+                </div>
+                <p className="mb-0" style={{ fontSize: '11.5px', color: '#94A3B8' }}>
+                  {bcgStatus.desc}
+                </p>
               </div>
             </div>
-          </div>
-
-          {/* Right: Selected Recipe Breakdown */}
-          <div className="col-12 col-lg-7">
-            {selectedRecipe ? (
-              <div className="card border-0 shadow-sm rounded-3 bg-white">
-                <div className="card-header bg-white border-bottom p-4">
-                  <div className="d-flex justify-content-between align-items-start">
-                    <div>
-                      <span className="badge bg-light text-dark border me-1">
-                        {selectedRecipe.category}
-                      </span>
-                      <span className="badge bg-secondary-subtle text-dark border">
-                        Prep: {selectedRecipe.preparationTimeMinutes} mins
-                      </span>
-                      <h4 className="fw-bold text-dark mt-2 mb-1">{selectedRecipe.dishName}</h4>
-                      <div className="text-muted small">
-                        Automated deduction from inventory whenever this item is billed on POS.
-                      </div>
-                    </div>
-                    <div className="text-end">
-                      <div className="text-muted small">Selling Price</div>
-                      <h3 className="fw-bold text-primary mb-0" suppressHydrationWarning>
-                        ₹{formatNumber(selectedRecipe.sellingPrice)}
-                      </h3>
-                    </div>
-                  </div>
-
-                  {/* Summary Bar */}
-                  <div className="row g-2 mt-3 pt-3 border-top text-center">
-                    <div className="col-4">
-                      <div className="p-2 bg-light rounded">
-                        <div className="text-muted small" style={{ fontSize: '11px' }}>Raw Material Cost</div>
-                        <div className="fw-bold text-dark fs-6" suppressHydrationWarning>₹{formatCurrency(selectedRecipe.totalRawCost)}</div>
-                      </div>
-                    </div>
-                    <div className="col-4">
-                      <div className="p-2 bg-light rounded">
-                        <div className="text-muted small" style={{ fontSize: '11px' }}>Food Cost %</div>
-                        <div className="fw-bold text-dark fs-6">{selectedRecipe.foodCostPercentage}%</div>
-                      </div>
-                    </div>
-                    <div className="col-4">
-                      <div className="p-2 bg-light rounded">
-                        <div className="text-muted small" style={{ fontSize: '11px' }}>Gross Margin %</div>
-                        <div className="fw-bold text-success fs-6">{selectedRecipe.profitMargin}%</div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="card-body p-4">
-                  <h6 className="fw-bold text-dark small text-uppercase mb-3">Ingredient Cost Breakdown</h6>
-                  <div className="table-responsive border rounded mb-4">
-                    <table className="table table-sm align-middle mb-0">
-                      <thead className="table-light small">
-                        <tr>
-                          <th>Raw Material</th>
-                          <th className="text-center">Portion Qty</th>
-                          <th className="text-end">Vendor Rate</th>
-                          <th className="text-end">Subtotal Cost</th>
-                        </tr>
-                      </thead>
-                      <tbody className="small">
-                        {selectedRecipe.ingredients.map((ing, idx) => (
-                          <tr key={idx}>
-                            <td className="fw-semibold text-dark">{ing.name}</td>
-                            <td className="text-center">{ing.quantity} {ing.unit}</td>
-                            <td className="text-end text-muted" suppressHydrationWarning>₹{formatCurrency(ing.costPerUnit)} / {ing.unit}</td>
-                            <td className="text-end fw-bold text-dark" suppressHydrationWarning>₹{formatCurrency(ing.totalCost)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot className="table-light small">
-                        <tr className="fw-bold">
-                          <td colSpan={3} className="text-end text-dark">Total Raw Material Cost:</td>
-                          <td className="text-end text-primary" suppressHydrationWarning>₹{formatCurrency(selectedRecipe.totalRawCost)}</td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-
-                  <div className="alert alert-light border small text-muted mb-0 d-flex align-items-start gap-2">
-                    <BiInfoCircle className="text-primary mt-1 flex-shrink-0" size={18} />
-                    <div>
-                      <strong>Dynamic Cost Sync Active:</strong> Whenever supplier inward invoices change the purchase price of ingredients (e.g. Milk or Chicken), this recipe’s raw cost and margin automatically adjust in real time.
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="card border-0 shadow-sm rounded-3 bg-white p-5 text-center text-muted">
-                Select a dish from the left to view detailed ingredient breakdown.
-              </div>
-            )}
           </div>
         </div>
 
-        {/* Modal: Add Dish Recipe */}
-        {showAddModal && (
-          <div
-            className="modal fade show d-block"
-            tabIndex={-1}
-            style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1055 }}
-          >
-            <div className="modal-dialog modal-dialog-centered modal-lg">
-              <div className="modal-content border-0 shadow">
-                <form onSubmit={handleSaveRecipe}>
-                  <div className="modal-header border-bottom">
-                    <h5 className="modal-title fw-bold">Add New Standardized Recipe</h5>
-                    <button
-                      type="button"
-                      className="btn-close"
-                      onClick={() => setShowAddModal(false)}
-                    ></button>
-                  </div>
-                  <div className="modal-body p-4">
-                    <div className="row g-3 mb-3">
-                      <div className="col-12 col-md-6">
-                        <label className="form-label small fw-semibold">Dish Name *</label>
-                        <input
-                          type="text"
-                          className="form-control form-control-sm"
-                          placeholder="e.g. Dal Makhani"
-                          required
-                          value={newDishName}
-                          onChange={(e) => setNewDishName(e.target.value)}
-                        />
-                      </div>
-                      <div className="col-12 col-md-6">
-                        <label className="form-label small fw-semibold">Category *</label>
-                        <select
-                          className="form-select form-select-sm"
-                          value={newCategory}
-                          onChange={(e) => setNewCategory(e.target.value)}
-                        >
-                          <option value="Main Course">Main Course</option>
-                          <option value="Biryani & Rice">Biryani & Rice</option>
-                          <option value="Beverages">Beverages</option>
-                          <option value="Pizza">Pizza</option>
-                          <option value="Breads">Breads</option>
-                          <option value="Desserts">Desserts</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="row g-3 mb-3">
-                      <div className="col-6 col-md-4">
-                        <label className="form-label small fw-semibold">Selling Price (₹) *</label>
-                        <input
-                          type="number"
-                          className="form-control form-control-sm"
-                          required
-                          min={1}
-                          value={newSellingPrice}
-                          onChange={(e) => setNewSellingPrice(Number(e.target.value))}
-                        />
-                      </div>
-                      <div className="col-6 col-md-4">
-                        <label className="form-label small fw-semibold">Prep Time (Mins)</label>
-                        <input
-                          type="number"
-                          className="form-control form-control-sm"
-                          value={newPrepTime}
-                          onChange={(e) => setNewPrepTime(Number(e.target.value))}
-                        />
-                      </div>
-                      <div className="col-12 col-md-4 d-flex align-items-center pt-md-3">
-                        <div className="form-check form-switch">
-                          <input
-                            className="form-check-input"
-                            type="checkbox"
-                            checked={newIsVeg}
-                            onChange={(e) => setNewIsVeg(e.target.checked)}
-                          />
-                          <label className="form-check-label small fw-semibold">
-                            {newIsVeg ? '🟢 Vegetarian Dish' : '🔴 Non-Vegetarian Dish'}
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="border-top pt-3 mt-3">
-                      <div className="d-flex justify-content-between align-items-center mb-2">
-                        <h6 className="fw-bold small text-dark mb-0">Raw Material Ingredients</h6>
-                        <button
-                          type="button"
-                          className="btn btn-outline-primary btn-sm py-0 px-2"
-                          onClick={handleAddIngRow}
-                        >
-                          <BiPlus /> Add Ingredient
-                        </button>
-                      </div>
-
-                      <div className="table-responsive">
-                        <div style={{ minWidth: '450px' }}>
-                          {recipeIngredients.map((it, idx) => (
-                            <div key={idx} className="row g-2 align-items-center mb-2">
-                              <div className="col-5">
-                                <input
-                                  type="text"
-                                  className="form-control form-control-sm"
-                                  placeholder="Ingredient (e.g. Urad Dal)"
-                                  required
-                                  value={it.name}
-                                  onChange={(e) => handleUpdateIngRow(idx, 'name', e.target.value)}
-                                />
-                              </div>
-                              <div className="col-2">
-                                <input
-                                  type="number"
-                                  step="0.001"
-                                  className="form-control form-control-sm"
-                                  placeholder="Qty"
-                                  required
-                                  value={it.quantity}
-                                  onChange={(e) => handleUpdateIngRow(idx, 'quantity', e.target.value)}
-                                />
-                              </div>
-                              <div className="col-2">
-                                <select
-                                  className="form-select form-select-sm"
-                                  value={it.unit}
-                                  onChange={(e) => handleUpdateIngRow(idx, 'unit', e.target.value)}
-                                >
-                                  <option value="kg">kg</option>
-                                  <option value="litres">litres</option>
-                                  <option value="pcs">pcs</option>
-                                </select>
-                              </div>
-                              <div className="col-2">
-                                <input
-                                  type="number"
-                                  className="form-control form-control-sm"
-                                  placeholder="₹/Unit"
-                                  required
-                                  value={it.costPerUnit}
-                                  onChange={(e) => handleUpdateIngRow(idx, 'costPerUnit', e.target.value)}
-                                />
-                              </div>
-                              <div className="col-1 text-center">
-                                <button
-                                  type="button"
-                                  className="btn btn-sm text-danger p-0"
-                                  onClick={() => handleRemoveIngRow(idx)}
-                                >
-                                  <BiTrash size={16} />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Live calculation banner */}
-                      <div className="bg-light p-3 rounded mt-3 d-flex justify-content-between align-items-center small">
-                        <div>
-                          <span className="text-muted me-1">Estimated Raw Cost:</span>
-                          <span className="fw-bold text-dark me-3" suppressHydrationWarning>₹{formatCurrency(calculatedRawCost)}</span>
-                          <span className="text-muted me-1">Food Cost %:</span>
-                          <span className="fw-bold text-primary">{calculatedFoodCostPct}%</span>
-                        </div>
-                        <div>
-                          <span className="text-muted me-1">Expected Margin:</span>
-                          <span className="fw-bold text-success">
-                            {(100 - Number(calculatedFoodCostPct)).toFixed(1)}%
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="modal-footer border-top">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setShowAddModal(false)}
-                    >
-                      Cancel
-                    </button>
-                    <button type="submit" className="btn btn-primary btn-sm">
-                      Save Recipe & Map to POS
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </div>
+        {/* Footer info note */}
+        <div className="d-flex justify-content-between align-items-center mt-4 pt-3 border-top border-secondary border-opacity-25" style={{ fontSize: '11px', color: '#64748B' }}>
+          <div>
+            &bull; Connected to Central ERP Inventory &bull; Automated Purchase Order Trigger on Threshold Breach
           </div>
-        )}
+          <div>
+            &copy; The Amber Oak Bistro &bull; FoodPilot Next-Gen Enterprise POS
+          </div>
+        </div>
       </div>
     </DashboardLayout>
   );
