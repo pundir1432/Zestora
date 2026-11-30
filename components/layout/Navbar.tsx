@@ -38,9 +38,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
 
   return (
     <header
-      className={`dashboard-header bg-white border-bottom border-subtle shadow-sm px-3 py-2 ${
-        collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
-      }`}
+      className={`dashboard-header bg-white border-bottom border-subtle shadow-sm px-3 py-2 ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
+        }`}
       style={{ zIndex: 1030, height: '70px' }}
     >
       <div className="d-flex align-items-center justify-content-between h-100 gap-3">
@@ -56,41 +55,46 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
           </button>
 
           <div className="d-flex align-items-center gap-2 flex-wrap overflow-hidden">
-            <div className="d-flex align-items-center gap-2">
-              <span className="p-1 rounded-2 bg-surface text-brand d-none d-sm-inline-flex">
-                <BiStore size={18} />
+            {/* Store Outlet Selector (Figma Match) */}
+            <div className="d-flex align-items-center gap-2 px-2 py-1 rounded-3 bg-surface border border-subtle">
+              <span className="p-1 rounded-2 bg-primary bg-opacity-10 text-primary d-none d-sm-inline-flex">
+                <BiStore size={16} />
               </span>
-              <span className="fw-bold text-navy text-truncate" style={{ fontSize: '14px' }}>
-                Food Palace
+              <span className="fw-bold text-navy text-truncate" style={{ fontSize: '13px' }}>
+                Indiranagar Flagship - Store #01
               </span>
+              <BiChevronDown size={14} className="text-muted-custom" />
             </div>
 
-            <span className="badge-soft-success px-2 py-1 rounded-pill small d-none d-sm-inline-flex align-items-center gap-1" style={{ fontSize: '11px' }}>
-              <span className="d-inline-block rounded-circle bg-success" style={{ width: '6px', height: '6px' }} />
-              Accepting Orders
+            {/* Today Date Pill */}
+            <span className="badge bg-surface text-navy border border-subtle rounded-pill px-2 py-1 small d-none d-md-inline-block" style={{ fontSize: '11px' }}>
+              Today: Nov 18, 2026
             </span>
 
-            <span className="badge bg-surface text-navy border border-subtle rounded-pill px-2 py-1 small d-none d-md-inline-block" style={{ fontSize: '11px' }}>
-              Indiranagar Branch
+            {/* Cloud Sync Status */}
+            <span className="badge-soft-success px-2 py-1 rounded-pill small d-none d-lg-inline-flex align-items-center gap-1" style={{ fontSize: '11px' }}>
+              <span className="d-inline-block rounded-circle bg-success" style={{ width: '6px', height: '6px' }} />
+              Live Cloud Sync Active &bull; 12:48 PM
             </span>
           </div>
         </div>
 
-        {/* Center Section: Search Bar (Matching Image 6 RestroPro) */}
-        <div className="d-none d-md-flex align-items-center flex-grow-1 justify-content-center" style={{ maxWidth: '400px' }}>
-          <div className="input-group input-group-sm">
-            <span className="input-group-text bg-surface border-subtle text-muted ps-3">
-              <BiSearch size={16} />
-            </span>
-            <input
-              type="text"
-              className="form-control bg-surface border-subtle pe-3"
-              placeholder="Search dishes, orders, tables..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ borderRadius: '0 8px 8px 0', fontSize: '13px' }}
-            />
-          </div>
+        {/* Center Section: Quick Screen Navigators (Queue Board, Order Tracker, Seal Preview) */}
+        <div className="d-none d-xl-flex align-items-center gap-1">
+          <Link
+            href="/queue-board"
+            className="btn btn-sm btn-outline-secondary py-1 px-2 rounded-pill d-flex align-items-center gap-1"
+            style={{ fontSize: '11.5px' }}
+          >
+            <span>📺 TV Queue Board</span>
+          </Link>
+          <Link
+            href="/thermal-seal"
+            className="btn btn-sm btn-outline-secondary py-1 px-2 rounded-pill d-flex align-items-center gap-1"
+            style={{ fontSize: '11.5px' }}
+          >
+            <span>🏷️ Bag Seal Print</span>
+          </Link>
         </div>
 
         {/* Right Section: Quick POS Button, Notification Icon Button, Profile Avatar */}

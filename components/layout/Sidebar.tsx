@@ -195,17 +195,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { section: 'Governance & Care', label: 'Platform Settings', href: '/super-admin/settings', icon: BiCog },
   ];
 
-  const restaurantCoreLinks: NavItem[] = [
-    { label: 'Dashboard', href: '/owner/dashboard', icon: BiSolidDashboard },
-    { label: 'POS / Billing', href: '/owner/pos', icon: MdOutlinePointOfSale, highlight: true },
-    { label: 'Orders', href: '/owner/orders', icon: BiReceipt, badge: readyCount > 0 ? `${readyCount} Ready` : '8', badgeColor: 'bg-brand text-white' },
-    { label: 'Menu', href: '/owner/menu', icon: BiFoodMenu },
-    { label: 'Tables', href: '/owner/tables', icon: MdTableRestaurant, badge: 'Live', badgeColor: 'bg-success text-white' },
-    { label: 'Kitchen (KOT)', href: '/owner/kot', icon: TbToolsKitchen2 },
-    { label: 'Reports', href: '/owner/reports', icon: BiBarChartAlt2 },
+  const bistroLinks: NavItem[] = [
+    { section: 'MANAGEMENT CONSOLE', label: 'Dashboard', href: '/owner/dashboard', icon: BiSolidDashboard },
+    { section: 'MANAGEMENT CONSOLE', label: 'Live Operations', href: '/queue-board', icon: BiTv, badge: readyCount > 0 ? `${readyCount} Ready` : 'Live', badgeColor: 'bg-emerald text-white' },
+    { section: 'MANAGEMENT CONSOLE', label: 'Sales & Analytics', href: '/owner/reports', icon: BiBarChartAlt2 },
+    { section: 'MANAGEMENT CONSOLE', label: 'Menu Engineering', href: '/owner/menu', icon: BiFoodMenu },
+    { section: 'MANAGEMENT CONSOLE', label: 'Inventory & Recipes', href: '/owner/recipes', icon: BiDish },
+    { section: 'MANAGEMENT CONSOLE', label: 'Staff & Attendance', href: '/owner/staff', icon: FiUsers },
+    { section: 'MANAGEMENT CONSOLE', label: 'Multi-Store Sync', href: '/owner/sync-center', icon: BiSync },
+    { section: 'MANAGEMENT CONSOLE', label: 'Hardware & Terminals', href: '/owner/devices', icon: BiDevices },
   ];
 
-  const activeLinks: NavItem[] = isSuperAdmin ? superAdminLinks : restaurantCoreLinks;
+  const activeLinks: NavItem[] = isSuperAdmin ? superAdminLinks : bistroLinks;
 
   return (
     <>
@@ -218,9 +219,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`dashboard-sidebar d-flex flex-column flex-shrink-0 text-white ${
-          collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
-        } ${mobileOpen ? 'd-flex' : 'd-none d-lg-flex'}`}
+        className={`dashboard-sidebar d-flex flex-column flex-shrink-0 text-white ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
+          } ${mobileOpen ? 'd-flex' : 'd-none d-lg-flex'}`}
         style={{
           width: collapsed ? '80px' : '260px',
           height: '100vh',
@@ -229,46 +229,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
           left: 0,
           bottom: 0,
           zIndex: 1045,
-          backgroundColor: '#161922',
-          boxShadow: '4px 0 20px rgba(0, 0, 0, 0.15)',
+          backgroundColor: '#0D1424',
+          boxShadow: '4px 0 24px rgba(0, 0, 0, 0.35)',
           border: 'none',
-          borderRight: 'none',
-          borderBottom: 'none',
+          borderRight: '1px solid rgba(255, 255, 255, 0.06)',
           outline: 'none',
         }}
       >
-        {/* Brand Header: Aligned Logo & Name */}
+        {/* Brand Header: The Amber Oak Bistro POS Portal (Figma Match) */}
         <div
           className={`d-flex align-items-center ${collapsed ? 'justify-content-center' : 'justify-content-between'} px-3`}
-          style={{ height: '70px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', backgroundColor: '#161922' }}
+          style={{ height: '70px', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', backgroundColor: '#0D1424' }}
         >
           <Link
-            href={isSuperAdmin ? '/super-admin/dashboard' : '/owner/dashboard'}
+            href="/owner/dashboard"
             className="d-flex align-items-center text-decoration-none text-white overflow-hidden gap-2"
           >
             <div
-              className="d-flex align-items-center justify-content-center text-white fw-bold flex-shrink-0 shadow-sm"
+              className="d-flex align-items-center justify-content-center text-white fw-bold flex-shrink-0 shadow"
               style={{
                 width: '38px',
                 height: '38px',
-                fontSize: '20px',
+                fontSize: '18px',
                 lineHeight: 1,
                 borderRadius: '10px',
-                background: 'linear-gradient(135deg, #E63946 0%, #FF6B6B 100%)',
+                background: 'linear-gradient(135deg, #4F46E5 0%, #6366F1 100%)',
               }}
             >
-              Z
+              <BiDish size={22} />
             </div>
             {!collapsed && (
               <div className="d-flex flex-column justify-content-center" style={{ lineHeight: 1.15 }}>
                 <span
-                  className="fw-bold fs-5 text-white tracking-wide"
-                  style={{ letterSpacing: '0.6px' }}
+                  className="fw-bold fs-6 text-white tracking-wide"
+                  style={{ letterSpacing: '0.2px' }}
                 >
-                  ZEST<span style={{ color: '#E63946' }}>ORA</span>
+                  The Amber Oak
                 </span>
-                <span className="text-white-50" style={{ fontSize: '10px', fontWeight: 500, letterSpacing: '0.3px' }}>
-                  Restaurant POS
+                <span className="text-primary-subtle fw-semibold mt-1" style={{ fontSize: '9.5px', letterSpacing: '0.08em', color: '#818CF8' }}>
+                  BISTRO POS PORTAL
                 </span>
               </div>
             )}
@@ -295,20 +294,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Restaurant Outlet Pill */}
+        {/* Section Header: MANAGEMENT CONSOLE */}
         {!collapsed && (
-          <div
-            className="px-3 py-2 d-flex align-items-center justify-content-between"
-            style={{ backgroundColor: 'rgba(0, 0, 0, 0.25)', borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}
-          >
-            <div className="d-flex align-items-center gap-2 overflow-hidden">
-              <span className="badge-soft-success px-2 py-0 rounded-pill small" style={{ fontSize: '10px' }}>
-                ● Open
-              </span>
-              <span className="text-white-50 text-truncate" style={{ fontSize: '11px', fontWeight: 500 }}>
-                Food Palace &bull; Indiranagar
-              </span>
-            </div>
+          <div className="px-3 pt-3 pb-1">
+            <span className="text-uppercase fw-bold" style={{ fontSize: '9.5px', color: '#64748B', letterSpacing: '0.08em' }}>
+              MANAGEMENT CONSOLE
+            </span>
           </div>
         )}
 
@@ -316,14 +307,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div
           ref={navScrollRef}
           onScroll={handleNavScroll}
-          className="sidebar-scroll flex-grow-1 overflow-y-auto py-3 px-2"
-          style={{ border: 'none', borderRight: 'none', backgroundColor: '#161922' }}
+          className="sidebar-scroll flex-grow-1 overflow-y-auto py-2 px-2"
+          style={{ border: 'none', borderRight: 'none', backgroundColor: '#0D1424' }}
         >
           <ul className="nav nav-pills flex-column gap-1 mb-auto">
             {activeLinks.map((item, idx) => {
               const Icon = item.icon;
               const isActive = pathname === item.href;
-              const isPos = 'highlight' in item && item.highlight;
 
               return (
                 <li className="nav-item" key={item.href + idx}>
@@ -332,39 +322,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     scroll={false}
                     ref={isActive ? activeLinkRef : undefined}
                     onClick={handleLinkClick}
-                    className={`nav-link d-flex align-items-center px-3 py-2 text-nowrap transition-all ${
-                      isActive
-                        ? 'text-white fw-bold shadow-sm'
-                        : isPos
-                        ? 'text-white bg-white bg-opacity-10 fw-medium'
-                        : 'text-white-50 hover-light'
-                    }`}
+                    className={`nav-link d-flex align-items-center px-3 py-2 text-nowrap transition-all ${isActive
+                      ? 'text-white fw-bold shadow-sm'
+                      : 'text-white-50 hover-light'
+                      }`}
                     style={{
                       borderRadius: '10px',
-                      backgroundColor: isActive ? '#E63946' : undefined,
-                      color: isActive ? '#ffffff' : undefined,
-                      boxShadow: isActive ? '0 4px 12px rgba(230, 57, 70, 0.35)' : undefined,
+                      backgroundColor: isActive ? '#4F46E5' : 'transparent',
+                      color: isActive ? '#ffffff' : '#94A3B8',
+                      boxShadow: isActive ? '0 4px 14px rgba(79, 70, 229, 0.4)' : undefined,
                       transition: 'all 0.15s ease-in-out',
                     }}
                     title={collapsed ? item.label : undefined}
                   >
                     <Icon
-                      size={20}
-                      className={`flex-shrink-0 ${isActive ? 'text-white' : isPos ? 'text-brand' : 'text-white-50'}`}
+                      size={19}
+                      className={`flex-shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`}
+                      style={{ color: isActive ? '#ffffff' : '#94A3B8' }}
                     />
                     {!collapsed && (
-                      <span className="ms-3 flex-grow-1 text-truncate" style={{ fontSize: '13.5px' }}>
+                      <span className="ms-3 flex-grow-1 text-truncate" style={{ fontSize: '13px', fontWeight: isActive ? 600 : 500 }}>
                         {item.label}
                       </span>
                     )}
                     {!collapsed && item.badge && (
                       <span
-                        className={`badge rounded-pill ms-1 ${
-                          isActive
-                            ? 'bg-white text-danger fw-bold'
-                            : item.badgeColor || 'bg-brand text-white'
-                        }`}
-                        style={{ fontSize: '10px', padding: '0.25em 0.6em' }}
+                        className="badge rounded-pill ms-1 text-white"
+                        style={{
+                          fontSize: '9.5px',
+                          padding: '0.25em 0.6em',
+                          backgroundColor: isActive ? '#10B981' : '#059669',
+                        }}
                       >
                         {item.badge}
                       </span>
@@ -376,32 +364,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </ul>
         </div>
 
-        {/* User Footer & Logout - No white borders */}
+        {/* Connected Terminals Status Banner (Figma Match) */}
+        {!collapsed && (
+          <div
+            className="p-2 mx-2 mb-2 rounded-3 d-flex align-items-center justify-content-between"
+            style={{ backgroundColor: 'rgba(255, 255, 255, 0.04)', border: '1px solid rgba(255, 255, 255, 0.08)' }}
+          >
+            <div className="d-flex align-items-center gap-2 overflow-hidden">
+              <span
+                className="d-inline-block rounded-circle bg-success flex-shrink-0"
+                style={{ width: '8px', height: '8px', boxShadow: '0 0 8px #10B981' }}
+              />
+              <span className="text-white small text-truncate" style={{ fontSize: '11px' }}>
+                Terminals Connected
+              </span>
+            </div>
+            <span className="text-white-50 small" style={{ fontSize: '10.5px' }}>
+              6 POS &bull; 4 KDS
+            </span>
+          </div>
+        )}
+
+        {/* User Footer: Amit Sharma - General Manager (Figma Match) */}
         <div
           className="p-3 border-0"
           style={{
-            backgroundColor: 'rgba(0, 0, 0, 0.35)',
-            border: 'none',
+            backgroundColor: '#090E1A',
             borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-            borderBottom: 'none',
-            borderRight: 'none',
           }}
         >
           <div className="d-flex align-items-center justify-content-between">
             <div className="d-flex align-items-center overflow-hidden">
               <img
-                src={user?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=80&h=80&q=80'}
-                alt={user?.name || 'User'}
+                src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=80&h=80&q=80"
+                alt="Amit Sharma"
                 className="rounded-circle flex-shrink-0"
-                style={{ width: '38px', height: '38px', objectFit: 'cover', border: '2px solid #E63946' }}
+                style={{ width: '36px', height: '36px', objectFit: 'cover', border: '2px solid #6366F1' }}
               />
               {!collapsed && (
                 <div className="ms-2 overflow-hidden">
-                  <div className="text-white text-truncate fw-semibold" style={{ fontSize: '13px' }}>
-                    {user?.name || 'Pankaj Pundir'}
+                  <div className="text-white text-truncate fw-semibold" style={{ fontSize: '12.5px' }}>
+                    Amit Sharma
                   </div>
-                  <div className="text-white-50 text-truncate" style={{ fontSize: '11px' }}>
-                    Restaurant Owner
+                  <div className="text-white-50 text-truncate" style={{ fontSize: '10.5px' }}>
+                    General Manager
                   </div>
                 </div>
               )}
@@ -414,7 +420,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="btn btn-sm btn-link text-white-50 hover-danger p-1 text-decoration-none"
                 title={t('logout')}
               >
-                <BiLogOut size={20} />
+                <BiLogOut size={18} />
               </button>
             )}
           </div>

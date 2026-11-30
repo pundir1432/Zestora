@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useHospitality } from '@/context/HospitalityContext';
 import { reportService } from '@/services';
@@ -78,6 +79,12 @@ export default function HospitalityReportsPage() {
           </p>
         </div>
         <div className="d-flex gap-2 flex-wrap align-items-center">
+          <Link
+            href="/owner/dashboard"
+            className="btn btn-outline-primary btn-sm fw-semibold d-flex align-items-center gap-1 shadow-sm"
+          >
+            <span>⚡ Sales &amp; Revenue Intelligence Live Feed</span>
+          </Link>
           <div className="input-group input-group-sm" style={{ width: 'auto' }}>
             <span className="input-group-text bg-white"><BiFilterAlt /></span>
             <select className="form-select" value={dateRange} onChange={e => setDateRange(e.target.value)}>
