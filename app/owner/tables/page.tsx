@@ -1,13 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { QRCodeSVG } from 'qrcode.react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { Modal } from '@/components/common/Modal';
 import { SAMPLE_FLOORS } from '@/data/restaurantData';
 import { RestaurantTable, Floor } from '@/types/restaurant';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken, isValidObjectId } from '@/lib/api';
 import { 
   BiPlus, 
   BiFilterAlt, 
@@ -22,7 +26,9 @@ import {
   BiSearch,
   BiCalendarCheck,
   BiTrash,
-  BiCheck
+  BiCheck,
+  BiQrScan,
+  BiBell
 } from 'react-icons/bi';
 import { MdTableRestaurant, MdOutlineCleaningServices } from 'react-icons/md';
 
@@ -32,14 +38,65 @@ export default function TablesManagementPage() {
   const router = useRouter();
   const { 
     currentRestaurant, 
+    currentBranch,
     isFeatureEnabled, 
     updateRestaurantFeatures,
-    tables, 
+    tables: fallbackTables, 
     updateTableStatus, 
     assignWaiterToTable, 
     transferTable, 
     mergeTables 
   } = useAuth();
+  const { ringingAlarms, acknowledgeAlarm, eventTick } = useSocket();
+
+  const [tables, setTables] = useState<(RestaurantTable & { qrToken?: string; qrUrl?: string; timer?: any; currentBillId?: any; name?: string })[]>(fallbackTables);
+  const [loadingTables, setLoadingTables] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
+  const [qrModalTable, setQrModalTable] = useState<(RestaurantTable & { qrToken?: string; qrUrl?: string; name?: string }) | null>(null);
+
+  const activeOutletId = isValidObjectId(currentBranch?.id) ? currentBranch!.id : undefined;
+
+  const loadTables = useCallback(async () => {
+    setLoadingTables(true);
+    setApiError('');
+    try {
+      const res = await backendService.getTables({
+        outletId: activeOutletId,
+      });
+      const list: any[] = Array.isArray(res) ? res : res?.tables || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped = list.map((t: any) => ({
+          id: t._id || t.id,
+          number: t.tableNumber || t.number || t.name || 'T-01',
+          name: t.name,
+          floorId: t.floorId || 'floor-1',
+          floorName: t.area || t.floorName || 'Main Dining',
+          capacity: Number(t.capacity || 4),
+          section: t.area || t.section || 'Main Dining',
+          status: (t.status || 'available').toLowerCase() as any,
+          assignedWaiter: t.assignedWaiter || 'Captain',
+          currentOrderId: typeof t.currentOrderId === 'object' ? t.currentOrderId?._id : t.currentOrderId,
+          currentBillAmount: t.currentBillId?.grandTotal ?? t.currentBillAmount ?? 0,
+          activeGuests: t.activeGuests || (t.status === 'occupied' ? 2 : 0),
+          seatedAt: t.seatedAt || (t.currentOrderId?.createdAt ? new Date(t.currentOrderId.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : undefined),
+          qrToken: t.qrToken,
+          qrUrl: t.qrUrl,
+          timer: t.currentOrderId?.timer || t.timer,
+          currentBillId: t.currentBillId,
+        }));
+        setTables(mapped);
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoadingTables(false);
+    }
+  }, [activeOutletId]);
+
+  useEffect(() => {
+    loadTables();
+  }, [loadTables, eventTick]);
 
   const [floors, setFloors] = useState<Floor[]>(SAMPLE_FLOORS);
   const [selectedFloorId, setSelectedFloorId] = useState<string>('all');
@@ -117,21 +174,27 @@ export default function TablesManagementPage() {
   });
 
   // Handlers
-  const handleQuickStatusChange = (tableId: string, newStatus: 'available' | 'occupied' | 'reserved' | 'cleaning') => {
-    if (newStatus === 'available') {
-      updateTableStatus(tableId, 'available', {
-        currentOrderId: undefined,
-        currentBillAmount: 0,
-        activeGuests: 0,
-        seatedAt: undefined,
-      });
-    } else if (newStatus === 'occupied') {
-      updateTableStatus(tableId, 'occupied', {
-        activeGuests: 2,
-        seatedAt: 'Just now',
-      });
-    } else {
-      updateTableStatus(tableId, newStatus);
+  const handleQuickStatusChange = async (tableId: string, newStatus: 'available' | 'occupied' | 'reserved' | 'cleaning') => {
+    try {
+      await backendService.updateTable(tableId, { status: newStatus });
+      await loadTables();
+    } catch {
+      if (newStatus === 'available') {
+        updateTableStatus(tableId, 'available', {
+          currentOrderId: undefined,
+          currentBillAmount: 0,
+          activeGuests: 0,
+          seatedAt: undefined,
+        });
+      } else if (newStatus === 'occupied') {
+        updateTableStatus(tableId, 'occupied', {
+          activeGuests: 2,
+          seatedAt: 'Just now',
+        });
+      } else {
+        updateTableStatus(tableId, newStatus);
+      }
+      setTables((prev) => prev.map((t) => (t.id === tableId ? { ...t, status: newStatus } : t)));
     }
     if (activeTable && activeTable.id === tableId) {
       setActiveTable(prev => prev ? { ...prev, status: newStatus } : null);
@@ -170,23 +233,52 @@ export default function TablesManagementPage() {
     }
   };
 
-  const handleAddTableSubmit = (e: React.FormEvent) => {
+  const handleAddTableSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTableData.number.trim()) return;
 
     const floorObj = floors.find(f => f.id === newTableData.floorId) || floors[0];
-    const newTbl: RestaurantTable = {
-      id: `tbl-${Date.now()}`,
-      number: newTableData.number.trim().toUpperCase(),
-      floorId: floorObj.id,
-      floorName: floorObj.name,
-      capacity: Number(newTableData.capacity),
-      section: newTableData.section,
-      status: 'available',
-      assignedWaiter: 'Manoj Kumar',
-    };
+    try {
+      const created = await backendService.createTable({
+        outletId: activeOutletId,
+        tableNumber: newTableData.number.trim().toUpperCase(),
+        name: `Table ${newTableData.number.trim().toUpperCase()}`,
+        area: newTableData.section || floorObj.name,
+        capacity: Number(newTableData.capacity),
+      });
+      const t = created?.table || created;
+      await loadTables();
+      if (t?.qrToken || t?.qrUrl) {
+        setQrModalTable({
+          id: t._id || t.id,
+          number: t.tableNumber || newTableData.number.trim().toUpperCase(),
+          floorId: floorObj.id,
+          floorName: floorObj.name,
+          capacity: Number(newTableData.capacity),
+          section: newTableData.section,
+          status: 'available',
+          qrToken: t.qrToken,
+          qrUrl: t.qrUrl,
+        });
+      }
+      setApiNotice(`Table ${newTableData.number.trim().toUpperCase()} created with QR token!`);
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Created locally (backend unavailable).'));
+      const newTbl: RestaurantTable = {
+        id: `tbl-${Date.now()}`,
+        number: newTableData.number.trim().toUpperCase(),
+        floorId: floorObj.id,
+        floorName: floorObj.name,
+        capacity: Number(newTableData.capacity),
+        section: newTableData.section,
+        status: 'available',
+        assignedWaiter: 'Manoj Kumar',
+      };
+      updateTableStatus(newTbl.id, 'available', newTbl);
+      setTables((prev) => [...prev, newTbl]);
+    }
 
-    updateTableStatus(newTbl.id, 'available', newTbl);
     setShowAddTableModal(false);
     setNewTableData({
       number: '',
@@ -194,6 +286,33 @@ export default function TablesManagementPage() {
       capacity: 4,
       section: 'Main Dining',
     });
+  };
+
+  const handleRegenerateQr = async (tableId: string) => {
+    try {
+      const res = await backendService.regenerateTableQr(tableId);
+      const t = res?.table || res;
+      await loadTables();
+      if (qrModalTable && qrModalTable.id === tableId) {
+        setQrModalTable((prev) => (prev ? { ...prev, qrToken: t?.qrToken || prev.qrToken, qrUrl: t?.qrUrl || prev.qrUrl } : null));
+      }
+      setApiNotice('Table QR token regenerated!');
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to regenerate QR code.'));
+    }
+  };
+
+  const handleDeleteTable = async (tableId: string) => {
+    try {
+      await backendService.deleteTable(tableId);
+      setTables((prev) => prev.filter((t) => t.id !== tableId));
+      setActiveTable(null);
+      setApiNotice('Table deleted.');
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to delete table.'));
+    }
   };
 
   const handleAddFloorSubmit = (e: React.FormEvent) => {
@@ -449,9 +568,15 @@ export default function TablesManagementPage() {
               </div>
             </div>
 
+            {/* Status Alerts */}
+            {apiNotice && <div className="alert alert-success py-2 small mb-3">{apiNotice}</div>}
+            {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
+
             {/* Tables Grid Layout */}
             <div className="row g-3 mb-4">
-              {filteredTables.length === 0 ? (
+              {loadingTables && tables.length === 0 ? (
+                <div className="col-12 text-center py-5 text-muted">Loading live tables...</div>
+              ) : filteredTables.length === 0 ? (
                 <div className="col-12">
                   <div className="card border-0 shadow-sm rounded-4 p-5 text-center bg-white">
                     <MdTableRestaurant size={42} className="text-muted mx-auto mb-2" />
@@ -470,19 +595,41 @@ export default function TablesManagementPage() {
                 filteredTables.map(tbl => {
                   const sc = getStatusColor(tbl.status);
                   const isMerged = !!tbl.mergedWithTable;
+                  const matchingAlarm = ringingAlarms.find(
+                    (a) => a.tableNumber && a.tableNumber.toLowerCase() === tbl.number.toLowerCase()
+                  );
 
                   return (
                     <div key={tbl.id} className="col-12 col-sm-6 col-md-4 col-xl-3">
                       <div
                         className="card h-100 rounded-3 border transition-all position-relative shadow-sm"
                         style={{
-                          borderColor: sc.border,
-                          borderWidth: '1.5px',
+                          borderColor: matchingAlarm ? '#10B981' : sc.border,
+                          borderWidth: matchingAlarm ? '2.5px' : '1.5px',
                           backgroundColor: '#ffffff',
                           cursor: 'pointer',
+                          boxShadow: matchingAlarm ? '0 0 18px rgba(16, 185, 129, 0.35)' : undefined,
                         }}
                         onClick={() => setActiveTable(tbl)}
                       >
+                        {matchingAlarm && (
+                          <div className="bg-success text-white px-2 py-1 small fw-bold d-flex align-items-center justify-content-between">
+                            <span className="d-flex align-items-center gap-1">
+                              <BiBell /> ORDER READY!
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-light text-success fw-bold py-0 px-2"
+                              style={{ fontSize: '10px' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                acknowledgeAlarm(matchingAlarm.id, true);
+                              }}
+                            >
+                              Serve
+                            </button>
+                          </div>
+                        )}
                         {/* Card Header */}
                         <div
                           className="p-3 border-bottom d-flex align-items-center justify-content-between"
@@ -561,6 +708,19 @@ export default function TablesManagementPage() {
                           </span>
 
                           <div className="d-flex gap-1">
+                            <button
+                              type="button"
+                              className="btn btn-outline-secondary btn-sm px-2 py-0 d-flex align-items-center gap-1"
+                              style={{ fontSize: '11px' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setQrModalTable(tbl);
+                              }}
+                              title="Show Table QR Code"
+                            >
+                              <BiQrScan size={12} /> QR
+                            </button>
+
                             {tbl.status === 'available' && (
                               <button
                                 type="button"
@@ -731,7 +891,23 @@ export default function TablesManagementPage() {
                     </div>
                   )}
 
-                  <div className="d-flex justify-content-between pt-2">
+                  <div className="d-flex justify-content-between pt-2 flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1"
+                      onClick={() => {
+                        setQrModalTable(activeTable);
+                      }}
+                    >
+                      <BiQrScan size={15} /> View Table QR
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger btn-sm d-flex align-items-center gap-1"
+                      onClick={() => handleDeleteTable(activeTable.id)}
+                    >
+                      <BiTrash size={15} /> Delete
+                    </button>
                     <button
                       type="button"
                       className="btn btn-outline-secondary btn-sm"
@@ -740,7 +916,7 @@ export default function TablesManagementPage() {
                         setShowTransferModal(true);
                       }}
                     >
-                      Transfer to Another Table
+                      Transfer
                     </button>
                     <button
                       type="button"
@@ -748,6 +924,52 @@ export default function TablesManagementPage() {
                       onClick={() => setActiveTable(null)}
                     >
                       Close
+                    </button>
+                  </div>
+                </div>
+              </Modal>
+            )}
+
+            {/* Table QR Scanner Modal */}
+            {qrModalTable && (
+              <Modal
+                isOpen={!!qrModalTable}
+                onClose={() => setQrModalTable(null)}
+                title={`Table ${qrModalTable.number} Self-Order QR Code`}
+                subtitle="Customers scan to browse menu, track live cooking timer & pay via UPI / Razorpay"
+                size="sm"
+              >
+                <div className="text-center p-2">
+                  <div className="d-inline-block p-3 bg-white border rounded-4 shadow-sm mb-3">
+                    <QRCodeSVG
+                      value={
+                        qrModalTable.qrUrl ||
+                        (typeof window !== 'undefined'
+                          ? `${window.location.origin}/table/${qrModalTable.qrToken || qrModalTable.id}`
+                          : `/table/${qrModalTable.qrToken || qrModalTable.id}`)
+                      }
+                      size={200}
+                      level="H"
+                    />
+                  </div>
+                  <div className="small text-muted-custom mb-2">
+                    QR Token:{' '}
+                    <code className="text-navy fw-bold">{qrModalTable.qrToken || qrModalTable.id}</code>
+                  </div>
+                  <div className="d-flex flex-column gap-2 mt-3">
+                    <Link
+                      href={`/table/${qrModalTable.qrToken || qrModalTable.id}`}
+                      target="_blank"
+                      className="btn btn-brand btn-sm text-white fw-semibold"
+                    >
+                      Open Customer QR Page (/table/{qrModalTable.qrToken || qrModalTable.id})
+                    </Link>
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary btn-sm d-flex align-items-center justify-content-center gap-1"
+                      onClick={() => handleRegenerateQr(qrModalTable.id)}
+                    >
+                      <BiRefresh size={16} /> Regenerate QR Token
                     </button>
                   </div>
                 </div>

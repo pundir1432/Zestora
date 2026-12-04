@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { PosItemCard } from '@/components/pos/PosItemCard';
@@ -10,8 +10,11 @@ import { ReceiptModal } from '@/components/common/ReceiptModal';
 import { SAMPLE_MENU_ITEMS, MENU_CATEGORIES } from '@/data/menuData';
 import { SAMPLE_CUSTOMERS } from '@/data/customersData';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { MenuItem } from '@/types/menu';
 import { CartItem, Order } from '@/types/order';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiSearch, 
   BiFilterAlt, 
@@ -28,12 +31,70 @@ function PosBillingContent() {
   const { 
     currentRestaurant, 
     currentBranch, 
-    tables, 
+    tables: fallbackTables, 
     addOrder, 
     deductRecipeIngredients 
   } = useAuth();
+  const { eventTick } = useSocket();
 
   const [menuItems, setMenuItems] = useState<MenuItem[]>(SAMPLE_MENU_ITEMS);
+  const [liveTables, setLiveTables] = useState(fallbackTables);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [apiError, setApiError] = useState('');
+
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const loadPosData = useCallback(async () => {
+    try {
+      const [menuRes, tblRes] = await Promise.allSettled([
+        backendService.getMenu({ outletId: activeOutletId }),
+        backendService.getTables({ outletId: activeOutletId }),
+      ]);
+      if (menuRes.status === 'fulfilled') {
+        const list = Array.isArray(menuRes.value) ? menuRes.value : menuRes.value?.items || menuRes.value?.menuItems || [];
+        if (list.length > 0 || getAccessToken()) {
+          setMenuItems(
+            list.map((m: any) => ({
+              id: m._id || m.id,
+              name: m.name,
+              category: m.category || 'Main Course',
+              description: m.description || '',
+              price: Number(m.price || 0),
+              isVeg: m.isVeg !== false,
+              isAvailable: m.isAvailable !== false,
+              image: m.image || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=400&h=300&q=80',
+              preparationTime: Number(m.prepTimeMinutes || 15),
+              kitchenStation: m.kitchenStation || 'Main Kitchen',
+            }))
+          );
+        }
+      }
+      if (tblRes.status === 'fulfilled') {
+        const tlist = Array.isArray(tblRes.value) ? tblRes.value : tblRes.value?.tables || [];
+        if (tlist.length > 0 || getAccessToken()) {
+          setLiveTables(
+            tlist.map((t: any) => ({
+              id: t._id || t.id,
+              number: t.tableNumber || t.number || 'T-01',
+              floorId: t.floorId || 'floor-1',
+              floorName: t.area || 'Main Dining',
+              capacity: Number(t.capacity || 4),
+              section: t.area || 'Main Dining',
+              status: (t.status || 'available').toLowerCase(),
+            }))
+          );
+        }
+      }
+    } catch {
+      // Fallback to local state
+    }
+  }, [activeOutletId]);
+
+  useEffect(() => {
+    loadPosData();
+  }, [loadPosData, eventTick]);
+
+  const tables = liveTables;
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [vegOnlyFilter, setVegOnlyFilter] = useState<boolean>(false);
   const [nonVegOnlyFilter, setNonVegOnlyFilter] = useState<boolean>(false);
@@ -182,10 +243,72 @@ function PosBillingContent() {
     setCartItems([]);
   };
 
-  const handlePlaceOrder = (orderData: Partial<Order>) => {
-    const orderNum = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+  const handlePlaceOrder = async (orderData: Partial<Order>) => {
+    setApiError('');
+    setSubmittingOrder(true);
+    let orderNum = `ORD-${Math.floor(1000 + Math.random() * 9000)}`;
+    let createdOrderId = `ord-${Date.now()}`;
+
+    const matchedTable = tables.find(
+      (t) => t.number === orderData.tableNumber || t.id === orderData.tableNumber
+    );
+    const backendOrderType =
+      orderData.orderType === 'Takeaway'
+        ? 'takeaway'
+        : orderData.orderType === 'Delivery'
+        ? 'delivery'
+        : orderData.orderType === 'Counter Orders'
+        ? 'counter'
+        : 'dine_in';
+
+    try {
+      const orderRes = await backendService.createOrder({
+        tableId: matchedTable?.id,
+        outletId: activeOutletId,
+        orderType: backendOrderType,
+        items: cartItems.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+          notes: c.specialInstructions || c.selectedVariant?.name || undefined,
+        })),
+        sendToKitchen: true,
+        customerName: orderData.customerName,
+        customerPhone: orderData.customerPhone,
+      });
+
+      const backendOrd = orderRes?.order || orderRes;
+      if (backendOrd?._id || backendOrd?.id) {
+        createdOrderId = backendOrd._id || backendOrd.id;
+        orderNum = backendOrd.orderNumber || backendOrd.kotNumber || orderNum;
+      }
+
+      // Generate Bill & Capture Payment cleanly
+      try {
+        const billRes = await backendService.createBill({
+          orderId: createdOrderId,
+          discount: orderData.discount || 0,
+          gstRate: 5,
+        });
+        const billObj = billRes?.bill || billRes;
+        const billId = billObj?._id || billObj?.id;
+        if (billId && orderData.paymentMethod) {
+          await backendService.createPayment({
+            billId,
+            amount: Number(billObj.grandTotal || orderData.grandTotal || 0),
+            method: orderData.paymentMethod.toLowerCase(),
+          });
+        }
+      } catch {
+        // Bill/payment can also be settled later on table checkout
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Placed locally (backend unavailable).'));
+    } finally {
+      setSubmittingOrder(false);
+    }
+
     const newOrder: Order = {
-      id: `ord-${Date.now()}`,
+      id: createdOrderId,
       orderNumber: orderNum,
       restaurantId: currentRestaurant.id,
       branchId: currentBranch?.id || 'branch-1',
@@ -254,6 +377,7 @@ function PosBillingContent() {
   return (
     <>
       {/* Alert Banner for New Bill with Recipe Deduction notice */}
+      {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
       {alertMessage && (
         <div className="alert alert-success d-flex align-items-center justify-content-between p-3 mb-3 rounded-3 shadow-sm border-0 bg-success text-white">
           <div className="d-flex align-items-center gap-2">

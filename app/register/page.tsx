@@ -2,327 +2,120 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useAuth } from '@/context/AuthContext';
-import { BusinessType } from '@/types/restaurant';
-import { BUSINESS_TYPES_META } from '@/data/businessTypesData';
-import {
-  BiStore,
-  BiUser,
-  BiEnvelope,
-  BiPhone,
-  BiLockAlt,
-  BiBuilding,
-  BiMapPin,
-  BiRightArrowAlt,
-  BiCheckCircle,
-  BiLayer
-} from 'react-icons/bi';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage } from '@/lib/api';
+import { BiShieldX, BiLockAlt, BiRightArrowAlt, BiInfoCircle } from 'react-icons/bi';
 
-export default function RegisterPage() {
-  const router = useRouter();
-  const { registerBusiness, saveOnboardingDraft } = useAuth();
-
-  const [ownerName, setOwnerName] = useState('');
+export default function RegisterDisabledPage() {
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [businessName, setBusinessName] = useState('');
-  const [businessType, setBusinessType] = useState<BusinessType>('Cafe / Coffee Shop');
-  const [businessCategory, setBusinessCategory] = useState('Beverages & Bakery');
-  const [branchCount, setBranchCount] = useState<number>(1);
-  const [businessAddress, setBusinessAddress] = useState('');
-  const [city, setCity] = useState('Bengaluru');
-  const [state, setState] = useState('Karnataka');
-  const [error, setError] = useState('');
+  const [name, setName] = useState('');
+  const [apiNotice, setApiNotice] = useState<string>('');
+  const [loading, setLoading] = useState(false);
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleCheckRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ownerName || !email || !phone || !password || !businessName) {
-      setError('Please fill in all required fields.');
-      return;
+    setLoading(true);
+    setApiNotice('');
+    try {
+      await backendService.registerDisabledCheck({ name, email });
+    } catch (err: any) {
+      setApiNotice(
+        getApiErrorMessage(err, 'Public signup is disabled (HTTP 403). Tenants must be provisioned by Platform Super Admin.')
+      );
+    } finally {
+      setLoading(false);
     }
-
-    // Save initial registration data into onboarding draft
-    saveOnboardingDraft({
-      step: 1,
-      ownerName,
-      ownerEmail: email,
-      ownerPhone: phone,
-      businessName,
-      businessType,
-      businessCategory,
-      branchCount,
-      businessAddress,
-      city,
-      state,
-    });
-
-    // Also register the business in the multi-tenant store
-    registerBusiness({
-      ownerName,
-      ownerEmail: email,
-      ownerPhone: phone,
-      password,
-      businessName,
-      businessType,
-      businessCategory,
-      branchCount,
-      businessAddress,
-      city,
-      state,
-      subscriptionPlan: 'Free Trial',
-    });
-
-    // Redirect to Email Verification screen
-    router.push(`/verify-email?email=${encodeURIComponent(email)}&name=${encodeURIComponent(ownerName)}&phone=${encodeURIComponent(phone)}`);
   };
 
   return (
-    <div className="min-vh-100 bg-surface d-flex flex-column justify-content-between">
-      {/* Top Header */}
-      <header className="bg-navy py-3 px-4 border-bottom border-secondary border-opacity-25">
+    <div
+      className="zestora-dark-shell min-vh-100 d-flex flex-column justify-content-between"
+      style={{
+        backgroundColor: '#070D18',
+        color: '#E2E8F0',
+        backgroundImage: 'radial-gradient(circle at 15% 20%, rgba(230, 57, 70, 0.12) 0%, transparent 45%)',
+      }}
+    >
+      <header
+        className="py-3 px-4"
+        style={{ backgroundColor: '#0D1424', borderBottom: '1px solid #1E293B' }}
+      >
         <div className="container d-flex align-items-center justify-content-between">
           <Link href="/" className="d-flex align-items-center gap-2 text-decoration-none">
             <div
-              className="d-flex align-items-center justify-content-center rounded-3 bg-brand text-white fw-bold shadow-sm"
-              style={{ width: '38px', height: '38px', fontSize: '20px' }}
+              className="d-flex align-items-center justify-content-center rounded-3 text-white fw-bold shadow-sm"
+              style={{ width: '38px', height: '38px', fontSize: '20px', background: 'linear-gradient(135deg, #E63946 0%, #C92F3B 100%)' }}
             >
               Z
             </div>
             <span className="fw-bold fs-4 text-white">
-              ZEST<span className="text-brand">ORA</span>
+              ZEST<span style={{ color: '#E63946' }}>ORA</span>
             </span>
           </Link>
-          <div className="d-flex align-items-center gap-2">
-            <span className="text-white-50 small d-none d-sm-inline">Already have an account?</span>
-            <Link href="/login" className="btn btn-sm btn-outline-light px-3">
-              Sign In
-            </Link>
-          </div>
+          <Link href="/login" className="btn btn-sm btn-outline-secondary px-3 rounded-3">
+            Sign In
+          </Link>
         </div>
       </header>
 
-      {/* Main Form */}
       <main className="container my-auto py-5">
         <div className="row justify-content-center">
-          <div className="col-12 col-lg-8 col-xl-7">
-            <div className="app-card p-3 p-sm-4 p-md-5 bg-white shadow-lg rounded-4">
-              <div className="text-center mb-4">
-                <span className="badge bg-brand text-white text-uppercase rounded-pill px-3 py-1 mb-2" style={{ fontSize: '11px' }}>
-                  14-Day Free SaaS Trial • No Card Required
-                </span>
-                <h3 className="fw-bold text-navy mb-1">Register Your Food Business</h3>
-                <p className="text-muted-custom small">
-                  Join 15,000+ restaurants, cafes, cloud kitchens and bakeries scaling with Zestora SaaS.
-                </p>
+          <div className="col-12 col-md-7 col-lg-5">
+            <div className="app-card p-4 p-md-5 shadow-lg rounded-4 text-center">
+              <div className="mx-auto bg-warning bg-opacity-10 text-warning p-3 rounded-circle mb-3 d-inline-flex">
+                <BiLockAlt size={36} />
+              </div>
+              <h4 className="fw-bold text-navy mb-2">Public Signup Disabled</h4>
+              <p className="text-muted-custom small mb-4">
+                New restaurant tenants and owners are provisioned exclusively by the <strong>Platform Console Super Admin</strong>. Staff members join via an <strong>OTP Invite</strong>.
+              </p>
+
+              <div className="alert alert-info border-0 bg-info bg-opacity-10 small text-start d-flex gap-2 mb-4">
+                <BiInfoCircle size={20} className="text-primary flex-shrink-0 mt-0.5" />
+                <div>
+                  If you received a staff invite SMS/WhatsApp OTP, use the{' '}
+                  <Link href="/verify-otp" className="fw-bold text-brand">
+                    Staff Invite OTP Activation
+                  </Link>{' '}
+                  page.
+                </div>
               </div>
 
-              {error && (
-                <div className="alert alert-danger py-2 small mb-3 rounded-2">
-                  {error}
+              {apiNotice && (
+                <div className="alert alert-danger py-2 small text-start d-flex gap-2 align-items-center mb-3">
+                  <BiShieldX size={18} className="flex-shrink-0" />
+                  <span>{apiNotice}</span>
                 </div>
               )}
 
-              <form onSubmit={handleRegister}>
-                {/* SECTION 1: OWNER IDENTITY */}
-                <h6 className="fw-bold text-navy text-uppercase small pb-2 border-bottom border-subtle mb-3 d-flex align-items-center gap-2">
-                  <BiUser className="text-brand" size={18} /> Owner Information
-                </h6>
-
-                <div className="row g-3 mb-3">
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Full Name *</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiUser size={18} />
-                      </span>
-                      <input
-                        type="text"
-                        className="form-control border-subtle"
-                        placeholder="e.g. Vikram Singhania"
-                        value={ownerName}
-                        onChange={(e) => setOwnerName(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Email Address *</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiEnvelope size={18} />
-                      </span>
-                      <input
-                        type="email"
-                        className="form-control border-subtle"
-                        placeholder="owner@yourrestaurant.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Mobile Number *</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiPhone size={18} />
-                      </span>
-                      <input
-                        type="tel"
-                        className="form-control border-subtle"
-                        placeholder="+91 98765 43210"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Password *</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiLockAlt size={18} />
-                      </span>
-                      <input
-                        type="password"
-                        className="form-control border-subtle"
-                        placeholder="At least 8 characters"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
+              <form onSubmit={handleCheckRegister} className="text-start mb-3">
+                <div className="mb-2">
+                  <input
+                    type="text"
+                    className="form-control form-control-sm"
+                    placeholder="Restaurant / Owner Name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
                 </div>
-
-                {/* SECTION 2: BUSINESS DETAILS */}
-                <h6 className="fw-bold text-navy text-uppercase small pb-2 border-bottom border-subtle mb-3 mt-4 d-flex align-items-center gap-2">
-                  <BiStore className="text-brand" size={18} /> Business Profile & Format
-                </h6>
-
-                <div className="row g-3 mb-3">
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Business / Brand Name *</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiStore size={18} />
-                      </span>
-                      <input
-                        type="text"
-                        className="form-control border-subtle"
-                        placeholder="e.g. The Roastery Cafe or Cloud Kitchen Central"
-                        value={businessName}
-                        onChange={(e) => setBusinessName(e.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Business Type *</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiLayer size={18} />
-                      </span>
-                      <select
-                        className="form-select border-subtle fw-semibold text-navy"
-                        value={businessType}
-                        onChange={(e) => setBusinessType(e.target.value as BusinessType)}
-                      >
-                        {BUSINESS_TYPES_META.map(b => (
-                          <option key={b.type} value={b.type}>
-                            {b.type} ({b.category})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Primary Cuisine / Category</label>
-                    <input
-                      type="text"
-                      className="form-control border-subtle"
-                      placeholder="e.g. Specialty Coffee, Artisan Bakery, North Indian"
-                      value={businessCategory}
-                      onChange={(e) => setBusinessCategory(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-semibold text-navy">Initial Number of Outlets</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={50}
-                      className="form-control border-subtle"
-                      value={branchCount}
-                      onChange={(e) => setBranchCount(Number(e.target.value))}
-                    />
-                  </div>
-
-                  <div className="col-12">
-                    <label className="form-label small fw-semibold text-navy">Main Outlet Address</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-surface border-subtle text-muted">
-                        <BiMapPin size={18} />
-                      </span>
-                      <input
-                        type="text"
-                        className="form-control border-subtle"
-                        placeholder="100 Feet Road, HAL 2nd Stage, Indiranagar"
-                        value={businessAddress}
-                        onChange={(e) => setBusinessAddress(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold text-navy">City</label>
-                    <input
-                      type="text"
-                      className="form-control border-subtle"
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="col-6">
-                    <label className="form-label small fw-semibold text-navy">State</label>
-                    <input
-                      type="text"
-                      className="form-control border-subtle"
-                      value={state}
-                      onChange={(e) => setState(e.target.value)}
-                    />
-                  </div>
+                <div className="mb-3">
+                  <input
+                    type="email"
+                    className="form-control form-control-sm"
+                    placeholder="Business Email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
                 </div>
-
-                <div className="form-check mb-4 mt-3">
-                  <input className="form-check-input" type="checkbox" id="termsCheck" defaultChecked required />
-                  <label className="form-check-label small text-muted-custom" htmlFor="termsCheck">
-                    I agree to the <Link href="#" className="text-brand text-decoration-none">Terms of Service</Link> and <Link href="#" className="text-brand text-decoration-none">Privacy Policy</Link>.
-                  </label>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-brand w-100 py-2 fw-semibold d-flex align-items-center justify-content-center gap-2 shadow-sm text-white"
-                >
-                  <span>Create Account & Continue to Onboarding</span>
-                  <BiRightArrowAlt size={20} />
+                <button type="submit" disabled={loading} className="btn btn-outline-secondary btn-sm w-100">
+                  {loading ? 'Checking Registration Policy...' : 'Test Registration Endpoint'}
                 </button>
               </form>
 
-              <div className="pt-4 mt-4 border-top text-center">
-                <span className="small text-muted-custom">Already have an account? </span>
-                <Link href="/login" className="small fw-bold text-brand text-decoration-none">
-                  Sign in here
+              <div className="d-grid gap-2">
+                <Link href="/login" className="btn btn-brand text-white fw-semibold d-flex align-items-center justify-content-center gap-2">
+                  <span>Go to Restaurant Login</span>
+                  <BiRightArrowAlt size={18} />
                 </Link>
               </div>
             </div>
@@ -330,10 +123,9 @@ export default function RegisterPage() {
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className="py-3 text-center border-top bg-white">
+      <footer className="py-3 text-center" style={{ backgroundColor: '#0D1424', borderTop: '1px solid #1E293B' }}>
         <span className="text-muted-custom small">
-          Zestora Multi-Tenant Restaurant SaaS Platform &copy; 2026.
+          Zestora Enterprise Hospitality Platform &copy; 2026.
         </span>
       </footer>
     </div>

@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { userService } from '@/services';
 import { HospitalityRole } from '@/mock/users';
 import { PlanTierBadge } from '@/components/common/PlanBadge';
-import { BiShieldQuarter, BiSearch, BiCheckShield, BiUserCheck } from 'react-icons/bi';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage } from '@/lib/api';
+import { BiShieldQuarter, BiSearch, BiCheckShield, BiUserCheck, BiPlus } from 'react-icons/bi';
 
 const CATEGORIES = [
   'All (33)',
@@ -19,11 +21,64 @@ const CATEGORIES = [
 ] as const;
 
 export default function RolesPermissions33Page() {
-  const allRoles = userService.getRoles();
+  const [allRoles, setAllRoles] = useState<HospitalityRole[]>(() => userService.getRoles());
+  const [customRoles, setCustomRoles] = useState<any[]>([]);
+  const [approvalRules, setApprovalRules] = useState<any[]>([]);
   const [supportRequests, setSupportRequests] = useState(() => userService.getSupportAccessRequests());
   const [catFilter, setCatFilter] = useState<string>('All (33)');
   const [search, setSearch] = useState('');
-  const [selectedRole, setSelectedRole] = useState<HospitalityRole | null>(allRoles[5]);
+  const [selectedRole, setSelectedRole] = useState<HospitalityRole | null>(allRoles[5] || allRoles[0] || null);
+  const [newCustomRoleName, setNewCustomRoleName] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
+
+  const loadIdentityGovernance = useCallback(async () => {
+    try {
+      const [rolesRes, customRes, rulesRes, consentRes] = await Promise.allSettled([
+        backendService.getRoles(),
+        backendService.getCustomRoles(),
+        backendService.getApprovalRules(),
+        backendService.getConsentGrants(),
+      ]);
+      if (rolesRes.status === 'fulfilled') {
+        const list = Array.isArray(rolesRes.value) ? rolesRes.value : rolesRes.value?.roles || [];
+        if (list.length > 0 && list[0].permissionsSummary) {
+          setAllRoles(list);
+        }
+      }
+      if (customRes.status === 'fulfilled') {
+        setCustomRoles(Array.isArray(customRes.value) ? customRes.value : customRes.value?.customRoles || []);
+      }
+      if (rulesRes.status === 'fulfilled') {
+        setApprovalRules(Array.isArray(rulesRes.value) ? rulesRes.value : rulesRes.value?.rules || []);
+      }
+      if (consentRes.status === 'fulfilled') {
+        const grants = Array.isArray(consentRes.value) ? consentRes.value : consentRes.value?.grants || [];
+        if (grants.length > 0) {
+          setSupportRequests(grants);
+        }
+      }
+    } catch {
+      // Fallback to static matrix
+    }
+  }, []);
+
+  useEffect(() => {
+    loadIdentityGovernance();
+  }, [loadIdentityGovernance]);
+
+  const handleCreateCustomRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCustomRoleName.trim()) return;
+    try {
+      await backendService.createCustomRole({ name: newCustomRoleName.trim(), permissions: ['orders:read', 'tables:manage'] });
+      setNewCustomRoleName('');
+      setApiNotice('Custom role created on backend.');
+      setTimeout(() => setApiNotice(''), 3000);
+      await loadIdentityGovernance();
+    } catch (err: any) {
+      setApiNotice(getApiErrorMessage(err, 'Unable to create custom role.'));
+    }
+  };
 
   const filtered = allRoles.filter(r => {
     const matchCat = catFilter === 'All (33)' || r.category === catFilter;
@@ -34,11 +89,16 @@ export default function RolesPermissions33Page() {
     return matchCat && matchQ;
   });
 
-  const handleSupportConsent = (id: string, approve: boolean) => {
+  const handleSupportConsent = async (id: string, approve: boolean) => {
+    try {
+      await backendService.createConsentGrant({ requestId: id, decision: approve ? 'granted' : 'denied' });
+    } catch {
+      // fallback
+    }
     setSupportRequests(prev =>
       prev.map(s =>
         s.id === id
-          ? { ...s, status: approve ? 'Active' : 'Revoked', consentGivenBy: approve ? 'Vikram Singhania (Owner)' : undefined }
+          ? { ...s, status: approve ? 'Active' : 'Revoked', consentGivenBy: approve ? 'Owner' : undefined }
           : s
       )
     );
@@ -57,6 +117,29 @@ export default function RolesPermissions33Page() {
         </div>
         <span className="badge bg-navy text-white px-3 py-2 fs-6">{allRoles.length} Configurable Roles</span>
       </div>
+
+      {apiNotice && <div className="alert alert-info py-2 small mb-3">{apiNotice}</div>}
+
+      {/* Custom Roles & Approval Rules Quick Bar */}
+      <form onSubmit={handleCreateCustomRole} className="app-card p-3 mb-4 d-flex flex-wrap gap-2 align-items-center">
+        <input
+          type="text"
+          className="form-control form-control-sm"
+          style={{ maxWidth: '240px' }}
+          placeholder="New Custom Role (e.g. Bar Lead)"
+          value={newCustomRoleName}
+          onChange={(e) => setNewCustomRoleName(e.target.value)}
+        />
+        <button type="submit" className="btn btn-brand btn-sm text-white d-flex align-items-center gap-1">
+          <BiPlus size={16} /> Create Custom Role
+        </button>
+        {customRoles.length > 0 && (
+          <span className="badge badge-soft-brand ms-2">{customRoles.length} Custom Roles</span>
+        )}
+        {approvalRules.length > 0 && (
+          <span className="badge badge-soft-warning ms-1">{approvalRules.length} Approval Rules Active</span>
+        )}
+      </form>
 
       {/* Support Access & Consent Banner */}
       <div className="app-card p-3 mb-4">

@@ -1,13 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { useHospitality } from '@/context/HospitalityContext';
 import { Order, OrderStatus } from '@/types/order';
-import { KotCard } from '@/components/kot/KotCard';
+import { KotCard, KitchenTimerInfo } from '@/components/kot/KotCard';
 import { ReceiptModal } from '@/components/common/ReceiptModal';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiVolumeFull, 
   BiVolumeMute, 
@@ -29,17 +32,121 @@ const STATIONS = [
   'Pizza Station',
 ];
 
+type LiveKotOrder = Order & { timer?: KitchenTimerInfo; kotNumber?: string };
+
 export default function KotKdsPage() {
-  const { orders, updateOrderStatus, currentRestaurant, isFeatureEnabled } = useAuth();
+  const { orders: fallbackOrders, updateOrderStatus, currentRestaurant, currentBranch } = useAuth();
   const { readyBoardOrders, advanceOrderStage } = useHospitality();
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const {
+    isConnected,
+    liveStartedOrders,
+    ringingAlarms,
+    acknowledgeAlarm,
+    soundEnabled,
+    setSoundEnabled,
+    eventTick,
+  } = useSocket();
+
+  const [orders, setOrders] = useState<LiveKotOrder[]>(fallbackOrders);
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
   const [selectedStation, setSelectedStation] = useState<string>('All Stations');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
 
-  const handleUpdateStatus = (orderId: string, newStatus: OrderStatus) => {
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const mapBackendOrderStatus = (raw?: string): OrderStatus => {
+    const s = (raw || '').toLowerCase();
+    if (s === 'preparing' || s === 'cooking' || s === 'in_kitchen') return 'Preparing';
+    if (s === 'ready') return 'Ready';
+    if (s === 'completed' || s === 'served') return 'Completed';
+    if (s === 'cancelled') return 'Cancelled';
+    if (s === 'accepted' || s === 'confirmed') return 'Accepted';
+    return 'New';
+  };
+
+  const fetchKitchenQueue = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const data = await backendService.getKitchenQueue(activeOutletId);
+      const list: any[] = Array.isArray(data) ? data : data?.orders || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped: LiveKotOrder[] = list.map((o: any) => {
+          const startedEvt = liveStartedOrders[o._id || o.id];
+          return {
+            id: o._id || o.id,
+            orderNumber: o.orderNumber || o.kotNumber || 'KOT',
+            kotNumber: o.kotNumber || startedEvt?.kotNumber,
+            restaurantId: currentRestaurant.id,
+            branchId: o.outletId || activeOutletId || 'branch-1',
+            branchName: currentBranch?.name || 'Main Branch',
+            customerName: o.customerName || 'Guest',
+            customerPhone: o.customerPhone || '',
+            orderType: o.orderType === 'takeaway' ? 'Takeaway' : o.orderType === 'delivery' ? 'Delivery' : 'Dine In',
+            tableNumber: o.tableNumber || o.tableId?.tableNumber || startedEvt?.tableNumber,
+            items: (o.items || []).map((it: any, idx: number) => ({
+              id: it._id || `oi-${idx}`,
+              menuItemId: it.menuItemId?._id || it.menuItemId || '',
+              name: it.name || it.menuItemId?.name || 'Item',
+              price: Number(it.price || 0),
+              quantity: Number(it.quantity || 1),
+              isVeg: it.isVeg !== false,
+              total: Number(it.price || 0) * Number(it.quantity || 1),
+            })),
+            subtotal: Number(o.subtotal || o.total || 0),
+            discount: Number(o.discount || 0),
+            taxGst: Number(o.taxGst || 0),
+            serviceCharge: 0,
+            packagingCharge: 0,
+            grandTotal: Number(o.grandTotal || o.total || 0),
+            paymentMethod: 'UPI',
+            paymentStatus: o.paymentStatus === 'paid' ? 'Paid' : 'Unpaid',
+            orderStatus: mapBackendOrderStatus(o.status || o.orderStatus),
+            createdAt: o.createdAt || new Date().toISOString(),
+            elapsedMinutes: o.timer?.elapsedSeconds ? Math.floor(o.timer.elapsedSeconds / 60) : 1,
+            specialInstructions: o.notes || o.specialInstructions,
+            timer: {
+              ...o.timer,
+              expectedReadyAt: o.expectedReadyAt || startedEvt?.expectedReadyAt || o.timer?.expectedReadyAt,
+              prepTimeMinutes: o.prepTimeMinutes || startedEvt?.prepTimeMinutes,
+            },
+          };
+        });
+        setOrders(mapped);
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeOutletId, currentRestaurant.id, currentBranch?.name, liveStartedOrders]);
+
+  useEffect(() => {
+    fetchKitchenQueue();
+  }, [fetchKitchenQueue, eventTick]);
+
+  const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
+    setApiError('');
+    try {
+      if (newStatus === 'Preparing') {
+        await backendService.startKitchenOrder(orderId, 15);
+      } else if (newStatus === 'Ready') {
+        await backendService.markOrderReady(orderId);
+      } else if (newStatus === 'Completed') {
+        const matchingAlarm = ringingAlarms.find((a) => a.orderId === orderId);
+        if (matchingAlarm) {
+          await acknowledgeAlarm(matchingAlarm.id, true);
+        }
+      }
+      await fetchKitchenQueue();
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Updated locally (backend unavailable).'));
+    }
     updateOrderStatus(orderId, newStatus);
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, orderStatus: newStatus } : o)));
   };
 
   const handlePrintKot = (order: Order) => {
@@ -91,11 +198,22 @@ export default function KotKdsPage() {
                 {currentRestaurant.name}
               </span>
             </div>
-            <span className="text-muted-custom small">Real-time order flow, multi-station prep dispatch, and kitchen turnaround timer</span>
+            <span className="text-muted-custom small">
+              Real-time order flow, multi-station prep dispatch &amp; live kitchen countdown timer ({isConnected ? 'Socket Connected' : 'REST Polling'})
+            </span>
           </div>
         </div>
 
         <div className="d-flex align-items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={fetchKitchenQueue}
+            disabled={loading}
+            className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1 rounded-pill px-3"
+          >
+            <BiRefresh size={16} />
+            <span>{loading ? 'Syncing...' : 'Sync Queue'}</span>
+          </button>
           {/* Audio alerts toggle */}
           <button
             type="button"
@@ -122,6 +240,8 @@ export default function KotKdsPage() {
           </span>
         </div>
       </div>
+
+      {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
 
       {/* Live Incoming Kiosk / Guest QR / Captain / Room Service Strip */}
       <div className="app-card p-3 mb-3">

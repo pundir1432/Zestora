@@ -1,14 +1,71 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useHospitality } from '@/context/HospitalityContext';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { BiShieldQuarter, BiCheckCircle, BiXCircle, BiTimeFive } from 'react-icons/bi';
 
 export default function ApprovalWorkflowsPage() {
-  const { approvals, decideApproval } = useHospitality();
+  const { approvals: fallbackApprovals, decideApproval } = useHospitality();
+  const [approvals, setApprovals] = useState<any[]>(fallbackApprovals);
   const [filter, setFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [apiNotice, setApiNotice] = useState('');
+  const [apiError, setApiError] = useState('');
+
+  const loadApprovals = useCallback(async () => {
+    try {
+      const data = await backendService.getApprovals();
+      const list = Array.isArray(data) ? data : data?.approvals || [];
+      if (list.length > 0 || getAccessToken()) {
+        setApprovals(
+          list.map((a: any) => ({
+            id: a._id || a.id,
+            type: a.type || 'Approval Request',
+            amountOrImpact: a.amountOrImpact || a.impact || '—',
+            status:
+              (a.status || '').toLowerCase() === 'approved'
+                ? 'Approved'
+                : (a.status || '').toLowerCase() === 'rejected'
+                ? 'Rejected'
+                : 'Pending',
+            requestedBy: a.requestedBy?.name || a.requestedBy || 'Staff',
+            requesterRole: a.requesterRole || 'Operator',
+            propertyOutlet: a.outletName || 'Main Outlet',
+            requestedAt: a.createdAt ? new Date(a.createdAt).toLocaleString() : 'Recent',
+            reason: a.reason || '',
+            approver: a.reviewedBy?.name || a.approver || 'Owner',
+            decidedAt: a.reviewedAt ? new Date(a.reviewedAt).toLocaleString() : '',
+            decisionNote: a.reviewNote || a.decisionNote || '',
+          }))
+        );
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadApprovals();
+  }, [loadApprovals]);
+
+  const handleReview = async (id: string, decision: 'Approved' | 'Rejected') => {
+    const note = notes[id] || `${decision} by Owner`;
+    try {
+      await backendService.reviewApproval(id, decision.toLowerCase() as 'approved' | 'rejected', note);
+      setApiNotice(`Approval ${decision.toLowerCase()} successfully.`);
+      setTimeout(() => setApiNotice(''), 3000);
+      await loadApprovals();
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+      decideApproval(id, decision, note);
+      setApprovals((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, status: decision, decisionNote: note, approver: 'Owner', decidedAt: 'Just now' } : a))
+      );
+    }
+  };
 
   const visible = filter === 'All' ? approvals : approvals.filter(a => a.status === filter);
 
@@ -24,6 +81,9 @@ export default function ApprovalWorkflowsPage() {
           </p>
         </div>
       </div>
+
+      {apiNotice && <div className="alert alert-success py-2 small mb-3">{apiNotice}</div>}
+      {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
 
       <div className="d-flex gap-2 flex-wrap mb-4">
         {(['All', 'Pending', 'Approved', 'Rejected'] as const).map(st => {
@@ -82,14 +142,14 @@ export default function ApprovalWorkflowsPage() {
                 <div className="d-flex gap-2 flex-shrink-0">
                   <button
                     type="button"
-                    onClick={() => decideApproval(req.id, 'Approved', notes[req.id] || 'Approved by Owner')}
+                    onClick={() => handleReview(req.id, 'Approved')}
                     className="btn btn-success btn-sm text-white fw-semibold px-3"
                   >
                     Approve
                   </button>
                   <button
                     type="button"
-                    onClick={() => decideApproval(req.id, 'Rejected', notes[req.id] || 'Rejected by Owner')}
+                    onClick={() => handleReview(req.id, 'Rejected')}
                     className="btn btn-outline-danger btn-sm fw-semibold px-3"
                   >
                     Reject

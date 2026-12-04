@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { UserRole } from '@/types/auth';
 import { 
   BiShieldX, 
@@ -14,20 +15,27 @@ import {
   BiError, 
   BiErrorCircle, 
   BiLockAlt, 
-  BiCreditCard 
+  BiCreditCard,
+  BiBell,
+  BiCheckCircle,
+  BiVolumeFull,
+  BiVolumeMute
 } from 'react-icons/bi';
 import Link from 'next/link';
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
   allowedRoles?: UserRole[];
+  darkTheme?: boolean;
 }
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ 
   children, 
-  allowedRoles 
+  allowedRoles,
+  darkTheme = true,
 }) => {
   const router = useRouter();
+  const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { 
@@ -41,27 +49,51 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     trialTotalDays,
     graceDaysRemaining,
     nextPaymentDate,
+    currentBranch,
   } = useAuth();
+  const {
+    isConnected,
+    ringingAlarms,
+    acknowledgeAlarm,
+    soundEnabled,
+    setSoundEnabled,
+    joinOutlet,
+  } = useSocket();
+
+  useEffect(() => {
+    if (isAuthenticated && currentBranch?.id && !currentBranch.id.startsWith('branch-')) {
+      joinOutlet(currentBranch.id);
+    }
+  }, [isAuthenticated, currentBranch?.id, joinOutlet]);
 
   useEffect(() => {
     if (isAuthReady && !isAuthenticated) {
-      router.replace('/login');
+      const target = pathname?.startsWith('/super-admin') ? '/super-admin/login' : '/login';
+      router.replace(target);
     }
-  }, [isAuthReady, isAuthenticated, router]);
+  }, [isAuthReady, isAuthenticated, pathname, router]);
 
   if (!isAuthReady || !isAuthenticated) {
     return (
-      <div className="min-vh-100 bg-surface d-flex flex-column align-items-center justify-content-center p-4">
+      <div
+        className="zestora-dark-shell min-vh-100 d-flex flex-column align-items-center justify-content-center p-4"
+        style={{ backgroundColor: '#070D18', color: '#E2E8F0' }}
+      >
         <div
-          className="d-flex align-items-center justify-content-center rounded-3 bg-brand text-white fw-bold shadow-sm mb-3"
-          style={{ width: '48px', height: '48px', fontSize: '24px' }}
+          className="d-flex align-items-center justify-content-center rounded-3 text-white fw-bold shadow-sm mb-3"
+          style={{
+            width: '48px',
+            height: '48px',
+            fontSize: '24px',
+            background: 'linear-gradient(135deg, #E63946 0%, #C92F3B 100%)',
+          }}
         >
           Z
         </div>
-        <div className="spinner-border text-brand mb-3" role="status">
+        <div className="spinner-border text-danger mb-3" role="status">
           <span className="visually-hidden">Loading...</span>
         </div>
-        <p className="text-muted-custom small mb-0 fw-medium">
+        <p className="small mb-0 fw-medium" style={{ color: '#94A3B8' }}>
           {isAuthReady ? 'Redirecting to login...' : 'Verifying session...'}
         </p>
       </div>
@@ -72,7 +104,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   const isSuperAdmin = role === 'super_admin';
 
   return (
-    <div className="dashboard-root bg-surface">
+    <div
+      className={`dashboard-root ${darkTheme ? 'zestora-dark-shell' : 'bg-surface'}`}
+      style={darkTheme ? { backgroundColor: '#070D18' } : undefined}
+    >
       {/* Fixed Sidebar */}
       <Sidebar
         collapsed={collapsed}
@@ -92,8 +127,60 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         className={`dashboard-main-wrapper flex-grow-1 ${
           collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
         }`}
+        style={darkTheme ? { backgroundColor: '#070D18' } : undefined}
       >
         <main className="p-3 p-md-4">
+          {/* LIVE ORDER READY ALARM BANNER */}
+          {ringingAlarms.length > 0 && (
+            <div
+              className="alert border-0 text-white px-3 py-2.5 rounded-3 mb-3 d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-2 shadow-lg"
+              style={{
+                background: 'linear-gradient(90deg, #10B981 0%, #059669 100%)',
+                animation: 'pulse 2s infinite',
+              }}
+            >
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <BiBell size={22} className="flex-shrink-0" />
+                <div>
+                  <div className="fw-bold small">
+                    ORDER READY ALARM ({ringingAlarms.length} Ringing) &bull; {isConnected ? 'Live Socket' : 'Syncing'}
+                  </div>
+                  <div className="small opacity-90">
+                    {ringingAlarms.map((a) => `#${a.kotNumber || a.orderNumber || a.orderId}${a.tableNumber ? ` (Table ${a.tableNumber})` : ''}`).join(' • ')}
+                  </div>
+                </div>
+              </div>
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled(!soundEnabled)}
+                  className="btn btn-sm btn-outline-light d-flex align-items-center gap-1"
+                >
+                  {soundEnabled ? <BiVolumeFull size={16} /> : <BiVolumeMute size={16} />}
+                  <span>{soundEnabled ? 'Mute' : 'Unmute'}</span>
+                </button>
+                {ringingAlarms.slice(0, 2).map((alarm) => (
+                  <div key={alarm.id} className="d-flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => acknowledgeAlarm(alarm.id, false)}
+                      className="btn btn-sm btn-light text-success fw-bold"
+                    >
+                      Acknowledge #{alarm.tableNumber || alarm.kotNumber || 'Order'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => acknowledgeAlarm(alarm.id, true)}
+                      className="btn btn-sm btn-dark text-white fw-bold d-flex align-items-center gap-1"
+                    >
+                      <BiCheckCircle size={15} /> Served
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* SUBSCRIPTION LIFECYCLE TOP BANNER (Shown for business tenant roles) */}
           {!isSuperAdmin && (
             <>

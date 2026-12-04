@@ -1,12 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { SAMPLE_INVOICES } from '@/data/invoicesData';
 import { Invoice } from '@/types/invoice';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { ReceiptModal } from '@/components/common/ReceiptModal';
 import { Modal } from '@/components/common/Modal';
+import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiSearch, 
   BiPrinter, 
@@ -18,15 +22,80 @@ import {
 } from 'react-icons/bi';
 
 export default function InvoicesPage() {
+  const { currentBranch } = useAuth();
+  const { eventTick } = useSocket();
   const [invoices, setInvoices] = useState<Invoice[]>(SAMPLE_INVOICES);
   const [searchTerm, setSearchTerm] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<'All' | 'Paid' | 'Unpaid'>('All');
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
 
   // Modals
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [exportMessage, setExportMessage] = useState(false);
+
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const fetchBills = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const data = await backendService.getBills({ outletId: activeOutletId });
+      const list = Array.isArray(data) ? data : data?.bills || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped: Invoice[] = list.map((b: any) => ({
+          id: b._id || b.id,
+          invoiceNumber: b.billNumber || b.invoiceNumber || `BILL-${(b._id || '').slice(-4)}`,
+          orderNumber: b.orderId?.orderNumber || b.orderNumber || 'ORD',
+          restaurantId: b.tenantId || 'rest-1',
+          restaurantName: b.restaurantName || 'The Amber Oak Bistro',
+          branchName: b.outletName || currentBranch?.name || 'Main Outlet',
+          gstin: b.gstin || '29ABCDE1234F1Z5',
+          fssaiNumber: b.fssaiNumber || '11223344000512',
+          customerName: b.customerName || b.orderId?.customerName || 'Guest',
+          customerPhone: b.customerPhone || '',
+          date: b.createdAt ? new Date(b.createdAt).toLocaleDateString('en-IN') : 'Today',
+          time: b.createdAt ? new Date(b.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+          items: b.items || [],
+          subtotal: Number(b.subtotal || 0),
+          discount: Number(b.discount || 0),
+          cgst: Number(b.cgst ?? (b.gstAmount ? b.gstAmount / 2 : 0)),
+          sgst: Number(b.sgst ?? (b.gstAmount ? b.gstAmount / 2 : 0)),
+          grandTotal: Number(b.grandTotal || b.total || 0),
+          paymentMethod: b.paymentMethod || 'UPI',
+          paymentStatus: b.status === 'paid' || b.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+        }));
+        setInvoices(mapped);
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeOutletId, currentBranch?.name]);
+
+  useEffect(() => {
+    fetchBills();
+  }, [fetchBills, eventTick]);
+
+  const handleSettleBill = async (inv: Invoice) => {
+    try {
+      await backendService.createPayment({
+        billId: inv.id,
+        amount: inv.grandTotal,
+        method: 'upi',
+        transactionRef: `POS-${Date.now()}`,
+      });
+      setApiNotice(`Payment captured for ${inv.invoiceNumber}!`);
+      setTimeout(() => setApiNotice(''), 3000);
+      await fetchBills();
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to capture payment.'));
+    }
+  };
 
   const filteredInvoices = invoices.filter((inv) => {
     const matchesSearch = 
@@ -161,6 +230,16 @@ export default function InvoicesPage() {
                   </td>
                   <td className="text-end">
                     <div className="btn-group btn-group-sm">
+                      {inv.paymentStatus === 'Unpaid' && (
+                        <button
+                          type="button"
+                          className="btn btn-outline-success p-1 px-2 fw-semibold"
+                          onClick={() => handleSettleBill(inv)}
+                          title="Record Payment"
+                        >
+                          Pay
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-outline-secondary p-1"

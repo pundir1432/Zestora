@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { AuthProvider } from '@/context/AuthContext';
+import { SocketProvider } from '@/context/SocketContext';
 import { HospitalityProvider } from '@/context/HospitalityContext';
 
 export const metadata: Metadata = {
@@ -25,9 +26,11 @@ export default function RootLayout({
       </head>
       <body style={{ fontFamily: "'Inter', sans-serif" }}>
         <AuthProvider>
-          <HospitalityProvider>
-            {children}
-          </HospitalityProvider>
+          <SocketProvider>
+            <HospitalityProvider>
+              {children}
+            </HospitalityProvider>
+          </SocketProvider>
         </AuthProvider>
       </body>
     </html>

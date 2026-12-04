@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { useHospitality } from '@/context/HospitalityContext';
+import { backendService } from '@/lib/backendService';
 import {
   BiMenu,
   BiBell,
@@ -22,14 +24,51 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = false }) => {
-  const { user, logout } = useAuth();
-  const { notifications, markNotificationRead } = useHospitality();
+  const { user, currentBranch, currentRestaurant, switchBranch, logout, logoutAll } = useAuth();
+  const { isConnected, eventTick, joinOutlet } = useSocket();
+  const { notifications: fallbackNotifications, markNotificationRead } = useHospitality();
+  const [liveNotifications, setLiveNotifications] = useState<any[]>(fallbackNotifications);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const data = await backendService.getNotifications();
+      const list = Array.isArray(data) ? data : data?.notifications || [];
+      if (list.length > 0) {
+        setLiveNotifications(
+          list.map((n: any) => ({
+            id: n._id || n.id,
+            title: n.title || 'Alert',
+            message: n.message || '',
+            read: !!n.read || !!n.isRead,
+          }))
+        );
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications, eventTick]);
+
+  const notifications = liveNotifications;
 
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
   const [showProfileDropdown, setShowProfileDropdown] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   const unreadNotifs = notifications.filter(n => !n.read);
+
+  const handleReadNotif = async (id: string) => {
+    try {
+      await backendService.markNotificationRead(id);
+    } catch {
+      // fallback
+    }
+    markNotificationRead(id);
+    setLiveNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
 
   const closeAllDropdowns = () => {
     setShowNotifDropdown(false);
@@ -38,13 +77,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
 
   return (
     <header
-      className={`dashboard-header bg-white border-bottom border-subtle shadow-sm px-3 py-2 ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
-        }`}
-      style={{ zIndex: 1030, height: '70px' }}
+      className={`dashboard-header border-bottom border-subtle shadow-sm px-3 px-md-4 py-2 ${
+        collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'
+      }`}
+      style={{ zIndex: 1030, height: '70px', backgroundColor: '#0D1424' }}
     >
-      <div className="d-flex align-items-center justify-content-between h-100 gap-3">
+      <div className="d-flex align-items-center justify-content-between h-100 gap-2 w-100">
         {/* Left Section: Mobile Menu & Restaurant Branch Identity */}
-        <div className="d-flex align-items-center gap-2 overflow-hidden">
+        <div className="d-flex align-items-center gap-2 overflow-hidden" style={{ minWidth: 0 }}>
           <button
             type="button"
             className="btn btn-outline-secondary d-lg-none p-1 border-0"
@@ -56,25 +96,37 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
 
           <div className="d-flex align-items-center gap-2 flex-wrap overflow-hidden">
             {/* Store Outlet Selector (Figma Match) */}
-            <div className="d-flex align-items-center gap-2 px-2 py-1 rounded-3 bg-surface border border-subtle">
+            <div className="d-flex align-items-center gap-1 px-2 py-1 rounded-3 bg-surface border border-subtle">
               <span className="p-1 rounded-2 bg-primary bg-opacity-10 text-primary d-none d-sm-inline-flex">
                 <BiStore size={16} />
               </span>
-              <span className="fw-bold text-navy text-truncate" style={{ fontSize: '13px' }}>
-                Indiranagar Flagship - Store #01
-              </span>
-              <BiChevronDown size={14} className="text-muted-custom" />
+              <select
+                className="form-select form-select-sm border-0 bg-transparent fw-bold text-navy py-0 ps-1 pe-4"
+                style={{ fontSize: '13px', maxWidth: '220px' }}
+                value={currentBranch?.id || 'all'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  switchBranch(val);
+                  if (val !== 'all' && !val.startsWith('branch-')) {
+                    joinOutlet(val);
+                  }
+                }}
+              >
+                {currentRestaurant.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {/* Today Date Pill */}
-            <span className="badge bg-surface text-navy border border-subtle rounded-pill px-2 py-1 small d-none d-md-inline-block" style={{ fontSize: '11px' }}>
-              Today: Nov 18, 2026
-            </span>
-
-            {/* Cloud Sync Status */}
+            {/* Cloud Sync & Socket Status */}
             <span className="badge-soft-success px-2 py-1 rounded-pill small d-none d-lg-inline-flex align-items-center gap-1" style={{ fontSize: '11px' }}>
-              <span className="d-inline-block rounded-circle bg-success" style={{ width: '6px', height: '6px' }} />
-              Live Cloud Sync Active &bull; 12:48 PM
+              <span
+                className={`d-inline-block rounded-circle ${isConnected ? 'bg-success' : 'bg-warning'}`}
+                style={{ width: '6px', height: '6px' }}
+              />
+              {isConnected ? 'Live Socket Connected' : 'REST API Mode'}
             </span>
           </div>
         </div>
@@ -98,15 +150,15 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
         </div>
 
         {/* Right Section: Quick POS Button, Notification Icon Button, Profile Avatar */}
-        <div className="d-flex align-items-center gap-2 flex-shrink-0">
+        <div className="d-flex align-items-center gap-2 flex-shrink-0 pe-1">
           {/* Quick POS Action */}
           <Link
             href="/owner/pos"
-            className="btn btn-brand btn-sm d-flex align-items-center gap-1 text-white text-decoration-none shadow-sm px-3"
-            style={{ borderRadius: '8px', minHeight: '34px' }}
+            className="btn btn-brand btn-sm d-flex align-items-center gap-1 text-white text-decoration-none shadow-sm px-2 px-md-3"
+            style={{ borderRadius: '8px', minHeight: '34px', whiteSpace: 'nowrap' }}
           >
             <MdOutlinePointOfSale size={16} />
-            <span className="fw-semibold" style={{ fontSize: '12.5px' }}>+ POS Billing</span>
+            <span className="fw-semibold" style={{ fontSize: '12px' }}>+ POS Billing</span>
           </Link>
 
           {/* Notification Icon Button with Badge (Matching Image 5) */}
@@ -146,7 +198,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
                     <div
                       key={n.id}
                       onClick={() => {
-                        markNotificationRead(n.id);
+                        handleReadNotif(n.id);
                         closeAllDropdowns();
                       }}
                       className="d-block p-2 border-bottom border-subtle rounded-2 hover-bg-light transition-all cursor-pointer"
@@ -188,10 +240,10 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
               />
               <div className="d-none d-lg-block text-start lh-1">
                 <div className="fw-bold text-navy text-truncate" style={{ fontSize: '12.5px', maxWidth: '120px' }}>
-                  {user?.name || 'Pankaj Pundir'}
+                  {user?.name || 'Owner'}
                 </div>
                 <div className="text-muted-custom text-truncate mt-1" style={{ fontSize: '10px' }}>
-                  Restaurant Owner
+                  {user?.roleTitle || 'Restaurant Admin'}
                 </div>
               </div>
               <BiChevronDown size={14} className="text-muted-custom d-none d-lg-inline" />
@@ -203,9 +255,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
                 style={{ width: 'min(220px, calc(100vw - 24px))', right: 0, zIndex: 1055 }}
               >
                 <div className="px-2 py-1 border-bottom border-subtle mb-1">
-                  <div className="fw-bold text-navy text-truncate">{user?.name || 'Pankaj Pundir'}</div>
+                  <div className="fw-bold text-navy text-truncate">{user?.name || 'Owner'}</div>
                   <div className="text-muted-custom small text-truncate" style={{ fontSize: '11px' }}>
-                    {user?.email || 'owner@foodpalace.com'}
+                    {user?.email || user?.phone || 'Authenticated Session'}
                   </div>
                 </div>
                 <Link
@@ -231,6 +283,16 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleMobile, collapsed = fals
                   }}
                 >
                   <BiLogOut size={16} /> Sign Out
+                </button>
+                <button
+                  type="button"
+                  className="dropdown-item d-flex align-items-center gap-2 py-2 rounded-2 text-danger small"
+                  onClick={() => {
+                    closeAllDropdowns();
+                    logoutAll();
+                  }}
+                >
+                  <BiLogOut size={16} /> Logout All Devices
                 </button>
               </div>
             )}

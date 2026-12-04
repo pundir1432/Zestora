@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/context/AuthContext';
 import { BusinessType, BusinessFeatures } from '@/types/restaurant';
 import { BUSINESS_TYPES_METADATA, getDefaultFeaturesForBusinessType } from '@/data/businessTypesData';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage } from '@/lib/api';
 import { 
   BiStore, 
   BiBuilding, 
@@ -24,13 +26,38 @@ import {
 import { MdTableRestaurant } from 'react-icons/md';
 
 export default function SettingsPage() {
-  const { currentRestaurant, updateRestaurant, updateRestaurantFeatures } = useAuth();
+  const { currentRestaurant, updateRestaurant, updateRestaurantFeatures, logoutAll } = useAuth();
   const [activeTab, setActiveTab] = useState<
-    'profile' | 'business_type' | 'gst' | 'payment' | 'receipt' | 'order' | 'packaging' | 'crm'
+    'profile' | 'business_type' | 'gst' | 'payment' | 'receipt' | 'order' | 'packaging' | 'crm' | 'security'
   >('business_type');
 
   const [saveAlert, setSaveAlert] = useState(false);
   const [presetNotice, setPresetNotice] = useState<string>('');
+  const [securityNotice, setSecurityNotice] = useState<string>('');
+  const [securityError, setSecurityError] = useState<string>('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const data = await backendService.getSettings();
+      const s = data?.settings || data;
+      if (s) {
+        if (s.name) setName(s.name);
+        if (s.gstin) setGstin(s.gstin);
+        if (s.fssaiNumber) setFssai(s.fssaiNumber);
+        if (s.vpaId) setVpaId(s.vpaId);
+        if (s.defaultPrepTime) setDefaultPrepTime(Number(s.defaultPrepTime));
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   // Profile states
   const [name, setName] = useState(currentRestaurant.name);
@@ -103,8 +130,35 @@ export default function SettingsPage() {
     setTimeout(() => setPresetNotice(''), 5000);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    try {
+      await backendService.updateSettings({
+        name,
+        tagline,
+        fssaiNumber: fssai,
+        gstin,
+        phone,
+        email,
+        address,
+        city,
+        openingHours,
+        cgstRate,
+        sgstRate,
+        serviceChargeEnabled,
+        serviceChargeRate,
+        taxInclusivePricing,
+        vpaId,
+        defaultPrepTime,
+        autoPrintKot,
+        tableQrOrdering,
+        packagingCharge,
+        pointsPerHundred,
+      });
+    } catch {
+      // fallback to local context update
+    }
+
     updateRestaurant({
       name,
       tagline,
@@ -121,6 +175,35 @@ export default function SettingsPage() {
 
     setSaveAlert(true);
     setTimeout(() => setSaveAlert(false), 3000);
+  };
+
+  const handlePasswordChange = async () => {
+    setSecurityError('');
+    setSecurityNotice('');
+    if (!currentPassword || newPassword.length < 6) {
+      setSecurityError('Enter current password and a new password (min 6 chars).');
+      return;
+    }
+    try {
+      await backendService.changePassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setSecurityNotice('Password updated successfully!');
+    } catch (err: any) {
+      setSecurityError(getApiErrorMessage(err, 'Failed to change password.'));
+    }
+  };
+
+  const handleToggleMfa = async () => {
+    const next = !mfaEnabled;
+    setSecurityError('');
+    try {
+      await backendService.toggleMfa(next);
+      setMfaEnabled(next);
+      setSecurityNotice(`Two-Factor MFA ${next ? 'Enabled' : 'Disabled'}!`);
+    } catch (err: any) {
+      setSecurityError(getApiErrorMessage(err, 'Failed to update MFA setting.'));
+    }
   };
 
   return (
@@ -167,6 +250,7 @@ export default function SettingsPage() {
                 { id: 'order', label: 'Order & Kitchen (KOT)', icon: BiDish },
                 { id: 'packaging', label: 'Delivery & Eco Packaging', icon: BiPackage },
                 { id: 'crm', label: 'Customer Loyalty & CRM', icon: BiGift },
+                { id: 'security', label: 'Password, MFA & Sessions', icon: BiUser },
               ].map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -665,6 +749,72 @@ export default function SettingsPage() {
                         </label>
                       </div>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB: SECURITY, PASSWORD, MFA & LOGOUT ALL */}
+              {activeTab === 'security' && (
+                <div>
+                  <h6 className="fw-bold text-navy mb-3 pb-2 border-bottom border-subtle">
+                    Account Security, Password &amp; MFA Controls
+                  </h6>
+
+                  {securityNotice && <div className="alert alert-success py-2 small mb-3">{securityNotice}</div>}
+                  {securityError && <div className="alert alert-danger py-2 small mb-3">{securityError}</div>}
+
+                  <div className="row g-3 mb-4">
+                    <div className="col-12 col-md-6">
+                      <label className="form-label small fw-semibold text-navy">Current Password</label>
+                      <input
+                        type="password"
+                        className="form-control form-control-sm"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-12 col-md-6">
+                      <label className="form-label small fw-semibold text-navy">New Password</label>
+                      <input
+                        type="password"
+                        className="form-control form-control-sm"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-12">
+                      <button type="button" onClick={handlePasswordChange} className="btn btn-sm btn-outline-primary fw-semibold">
+                        Update Password
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-3 bg-light border d-flex justify-content-between align-items-center mb-4">
+                    <div>
+                      <div className="fw-bold text-navy small">Multi-Factor Authentication (MFA)</div>
+                      <div className="text-muted-custom" style={{ fontSize: '11px' }}>
+                        Enforce OTP/MFA verification for owner &amp; manager logins
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleMfa}
+                      className={`btn btn-sm fw-semibold ${mfaEnabled ? 'btn-success text-white' : 'btn-outline-secondary'}`}
+                    >
+                      {mfaEnabled ? 'MFA Enabled' : 'Enable MFA'}
+                    </button>
+                  </div>
+
+                  <div className="p-3 rounded-3 bg-danger bg-opacity-10 border border-danger border-opacity-25 d-flex justify-content-between align-items-center">
+                    <div>
+                      <div className="fw-bold text-danger small">Revoke All Active Sessions</div>
+                      <div className="text-muted-custom" style={{ fontSize: '11px' }}>
+                        Signs out this user across all POS terminals, tablets, and web browsers
+                      </div>
+                    </div>
+                    <button type="button" onClick={logoutAll} className="btn btn-sm btn-danger fw-semibold">
+                      Logout All Devices
+                    </button>
                   </div>
                 </div>
               )}

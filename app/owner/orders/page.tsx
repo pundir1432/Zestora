@@ -1,12 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { INITIAL_ORDERS } from '@/data/ordersData';
 import { Order, OrderStatus, OrderType } from '@/types/order';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { OrderDrawer } from '@/components/common/OrderDrawer';
 import { ReceiptModal } from '@/components/common/ReceiptModal';
+import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { formatDate, formatTime } from '@/utils/formatters';
 import { 
   BiSearch, 
@@ -20,16 +24,86 @@ import {
 } from 'react-icons/bi';
 
 export default function OrdersPage() {
+  const { currentBranch } = useAuth();
+  const { eventTick } = useSocket();
   const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
   const [activeTab, setActiveTab] = useState<string>('All');
   const [orderTypeFilter, setOrderTypeFilter] = useState<string>('All');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
 
   // Modals
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
+
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const mapStatus = (raw?: string): OrderStatus => {
+    const s = (raw || '').toLowerCase();
+    if (s === 'preparing' || s === 'cooking') return 'Preparing';
+    if (s === 'ready') return 'Ready';
+    if (s === 'completed' || s === 'served') return 'Completed';
+    if (s === 'cancelled') return 'Cancelled';
+    if (s === 'accepted' || s === 'confirmed') return 'Accepted';
+    return 'New';
+  };
+
+  const fetchOrders = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const data = await backendService.getOrders({
+        outletId: activeOutletId,
+        status: activeTab !== 'All' ? activeTab.toLowerCase() : undefined,
+      });
+      const list = Array.isArray(data) ? data : data?.orders || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped: Order[] = list.map((o: any) => ({
+          id: o._id || o.id,
+          orderNumber: o.orderNumber || o.kotNumber || 'ORD',
+          restaurantId: o.tenantId || 'rest-1',
+          branchId: o.outletId || activeOutletId || 'branch-1',
+          branchName: o.outletName || currentBranch?.name || 'Main Outlet',
+          customerName: o.customerName || 'Guest',
+          customerPhone: o.customerPhone || '',
+          orderType: (o.orderType === 'takeaway' ? 'Takeaway' : o.orderType === 'delivery' ? 'Delivery' : 'Dine In') as OrderType,
+          tableNumber: o.tableNumber || o.tableId?.tableNumber,
+          items: (o.items || []).map((it: any, idx: number) => ({
+            id: it._id || `oi-${idx}`,
+            menuItemId: it.menuItemId?._id || it.menuItemId || '',
+            name: it.name || it.menuItemId?.name || 'Item',
+            price: Number(it.price || 0),
+            quantity: Number(it.quantity || 1),
+            isVeg: it.isVeg !== false,
+            total: Number(it.price || 0) * Number(it.quantity || 1),
+          })),
+          subtotal: Number(o.subtotal || o.total || 0),
+          discount: Number(o.discount || 0),
+          taxGst: Number(o.taxGst || 0),
+          serviceCharge: 0,
+          packagingCharge: 0,
+          grandTotal: Number(o.grandTotal || o.total || 0),
+          paymentMethod: 'UPI',
+          paymentStatus: o.paymentStatus === 'paid' ? 'Paid' : 'Unpaid',
+          orderStatus: mapStatus(o.status || o.orderStatus),
+          createdAt: o.createdAt || new Date().toISOString(),
+          elapsedMinutes: o.timer?.elapsedSeconds ? Math.floor(o.timer.elapsedSeconds / 60) : 2,
+        }));
+        setOrders(mapped);
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeOutletId, activeTab, currentBranch?.name]);
+
+  useEffect(() => {
+    fetchOrders();
+  }, [fetchOrders, eventTick]);
 
   const tabs = ['All', 'New', 'Accepted', 'Preparing', 'Ready', 'Completed', 'Cancelled'];
 
@@ -45,7 +119,16 @@ export default function OrdersPage() {
     return matchesTab && matchesType && matchesSearch;
   });
 
-  const handleUpdateStatus = (orderId: string, newStatus: OrderStatus) => {
+  const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
+    try {
+      if (newStatus === 'Preparing') {
+        await backendService.startKitchenOrder(orderId, 15);
+      } else if (newStatus === 'Ready') {
+        await backendService.markOrderReady(orderId);
+      }
+    } catch {
+      // fallback
+    }
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, orderStatus: newStatus } : o));
     if (selectedOrder && selectedOrder.id === orderId) {
       setSelectedOrder(prev => prev ? { ...prev, orderStatus: newStatus } : null);

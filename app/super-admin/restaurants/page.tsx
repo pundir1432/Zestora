@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { SAMPLE_RESTAURANTS } from '@/data/restaurantData';
 import { SAMPLE_PLATFORM_OWNERS } from '@/data/superAdminData';
@@ -8,6 +8,8 @@ import { BUSINESS_TYPES_METADATA, getDefaultFeaturesForBusinessType } from '@/da
 import { Restaurant, Branch, BusinessType, BusinessFeatures } from '@/types/restaurant';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiSearch, 
   BiPlus, 
@@ -28,8 +30,11 @@ import {
 export default function SuperAdminRestaurantsPage() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>(SAMPLE_RESTAURANTS);
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'active' | 'pending' | 'suspended'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'active' | 'inactive' | 'suspended' | 'pending'>('All');
   const [typeFilter, setTypeFilter] = useState<string>('All');
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
 
   // Modal states
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -46,7 +51,9 @@ export default function SuperAdminRestaurantsPage() {
     description: '',
     ownerName: SAMPLE_PLATFORM_OWNERS[0].name,
     ownerEmail: 'owner@restaurant.com',
-    ownerPhone: '+91 98765 00000',
+    ownerPhone: '+919876500000',
+    ownerPassword: 'Password@123',
+    billingCycle: 'monthly',
     address: '100 Feet Road, Indiranagar',
     city: 'Bengaluru',
     state: 'Karnataka',
@@ -58,6 +65,52 @@ export default function SuperAdminRestaurantsPage() {
     subscriptionPlan: 'Professional' as 'Basic' | 'Professional' | 'Enterprise',
     features: getDefaultFeaturesForBusinessType('Casual Dining Restaurant'),
   });
+
+  const loadTenants = async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const res = await backendService.getPlatformTenants();
+      const list: any[] = Array.isArray(res) ? res : res?.tenants || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped: Restaurant[] = list.map((t: any) => ({
+          id: t._id || t.id,
+          name: t.tenantName || t.name || 'Restaurant Tenant',
+          businessType: 'Casual Dining Restaurant',
+          tagline: t.tagline || 'Live Backend Tenant',
+          description: '',
+          cuisine: ['Multi-Cuisine'],
+          ownerId: t.owner?._id || t.ownerId || 'owner',
+          ownerName: t.owner?.name || t.ownerName || 'Tenant Owner',
+          ownerEmail: t.owner?.email || t.ownerEmail || '',
+          ownerPhone: t.owner?.phone || t.ownerPhone || '',
+          logo: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=120&h=120&q=80',
+          fssaiNumber: t.fssaiNumber || '—',
+          gstin: t.gstin || '—',
+          address: t.address || '',
+          city: t.city || 'Bengaluru',
+          state: t.state || 'Karnataka',
+          country: 'India',
+          openingHours: '11:00 AM - 11:30 PM',
+          status: t.status || 'active',
+          subscriptionPlan: (t.planId || t.subscriptionPlan || 'Professional') as any,
+          createdAt: t.createdAt ? String(t.createdAt).split('T')[0] : new Date().toISOString().split('T')[0],
+          features: getDefaultFeaturesForBusinessType('Casual Dining Restaurant'),
+          branches: Array.isArray(t.outlets) ? t.outlets : [],
+        }));
+        setRestaurants(mapped);
+      }
+    } catch (err: any) {
+      // Keep fallback data if platform backend is offline or unauthenticated
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTenants();
+  }, []);
 
   const filteredRestaurants = restaurants.filter(r => {
     const matchesSearch = 
@@ -80,7 +133,9 @@ export default function SuperAdminRestaurantsPage() {
       description: '',
       ownerName: SAMPLE_PLATFORM_OWNERS[0].name,
       ownerEmail: 'owner@restaurant.com',
-      ownerPhone: '+91 98765 00000',
+      ownerPhone: '+919876500000',
+      ownerPassword: 'Password@123',
+      billingCycle: 'monthly',
       address: '100 Feet Road, Indiranagar',
       city: 'Bengaluru',
       state: 'Karnataka',
@@ -114,55 +169,56 @@ export default function SuperAdminRestaurantsPage() {
     }));
   };
 
-  const handleSaveAdd = (e: React.FormEvent) => {
+  const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newRest: Restaurant = {
-      id: `rest-${Date.now()}`,
-      name: onboardingData.name,
-      businessType: onboardingData.businessType,
-      tagline: onboardingData.tagline || 'Modern Food Business on Zestora SaaS',
-      description: onboardingData.description,
-      cuisine: ['Specialty Food', 'Beverages'],
-      ownerId: 'owner-1',
-      ownerName: onboardingData.ownerName,
-      ownerEmail: onboardingData.ownerEmail,
-      ownerPhone: onboardingData.ownerPhone,
-      logo: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=120&h=120&q=80',
-      fssaiNumber: onboardingData.fssaiNumber,
-      gstin: onboardingData.gstin,
-      address: onboardingData.address,
-      city: onboardingData.city,
-      state: onboardingData.state,
-      country: onboardingData.country,
-      openingHours: onboardingData.openingHours,
-      status: 'active',
-      subscriptionPlan: onboardingData.subscriptionPlan,
-      createdAt: new Date().toISOString().split('T')[0],
-      features: onboardingData.features,
-      branches: [
-        {
-          id: `branch-${Date.now()}-1`,
-          name: 'Main Flagship Branch',
-          code: 'MFB',
-          restaurantId: `rest-${Date.now()}`,
-          address: onboardingData.address,
-          city: onboardingData.city,
-          pincode: '560001',
-          phone: onboardingData.ownerPhone,
-          managerName: onboardingData.ownerName,
-          managerPhone: onboardingData.ownerPhone,
-          managerEmail: onboardingData.ownerEmail,
-          openingHours: onboardingData.openingHours,
-          seatingCapacity: onboardingData.features.tableManagement ? 50 : 0,
-          tablesCount: onboardingData.features.tableManagement ? 12 : 0,
-          status: 'active',
-          dailyRevenue: 35000,
-          activeOrdersCount: 2,
-        }
-      ],
-    };
-    setRestaurants([newRest, ...restaurants]);
-    setIsAddModalOpen(false);
+    setApiError('');
+    setLoading(true);
+    try {
+      const created = await backendService.createPlatformTenant({
+        tenantName: onboardingData.name,
+        businessType: 'restaurant',
+        ownerName: onboardingData.ownerName,
+        ownerEmail: onboardingData.ownerEmail,
+        ownerPhone: onboardingData.ownerPhone,
+        ownerPassword: onboardingData.ownerPassword,
+        planId: onboardingData.subscriptionPlan.toLowerCase(),
+        billingCycle: onboardingData.billingCycle,
+      });
+      const tenantObj = created?.tenant || created;
+      const newRest: Restaurant = {
+        id: tenantObj?._id || tenantObj?.id || `rest-${Date.now()}`,
+        name: tenantObj?.tenantName || tenantObj?.name || onboardingData.name,
+        businessType: onboardingData.businessType,
+        tagline: onboardingData.tagline || 'Modern Food Business on Zestora SaaS',
+        description: onboardingData.description,
+        cuisine: ['Specialty Food', 'Beverages'],
+        ownerId: created?.owner?._id || created?.owner?.id || 'owner-1',
+        ownerName: onboardingData.ownerName,
+        ownerEmail: onboardingData.ownerEmail,
+        ownerPhone: onboardingData.ownerPhone,
+        logo: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=120&h=120&q=80',
+        fssaiNumber: onboardingData.fssaiNumber,
+        gstin: onboardingData.gstin,
+        address: onboardingData.address,
+        city: onboardingData.city,
+        state: onboardingData.state,
+        country: onboardingData.country,
+        openingHours: onboardingData.openingHours,
+        status: tenantObj?.status || 'active',
+        subscriptionPlan: onboardingData.subscriptionPlan,
+        createdAt: new Date().toISOString().split('T')[0],
+        features: onboardingData.features,
+        branches: [],
+      };
+      setRestaurants([newRest, ...restaurants]);
+      setApiNotice(`Tenant "${newRest.name}" & Owner account provisioned on backend!`);
+      setTimeout(() => setApiNotice(''), 4000);
+      setIsAddModalOpen(false);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to provision restaurant tenant.'));
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleOpenEdit = (rest: Restaurant) => {
@@ -170,14 +226,23 @@ export default function SuperAdminRestaurantsPage() {
     setIsEditModalOpen(true);
   };
 
+  const handleChangeTenantStatus = async (id: string, nextStatus: 'active' | 'inactive' | 'suspended') => {
+    setApiError('');
+    try {
+      await backendService.updateTenantStatus(id, nextStatus);
+      setRestaurants((prev) => prev.map((r) => (r.id === id ? { ...r, status: nextStatus as any } : r)));
+      setApiNotice(`Tenant status updated to "${nextStatus}".`);
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to update tenant status.'));
+    }
+  };
+
   const handleToggleStatus = (id: string) => {
-    setRestaurants(prev => prev.map(r => {
-      if (r.id === id) {
-        const next = r.status === 'active' ? 'suspended' : 'active';
-        return { ...r, status: next };
-      }
-      return r;
-    }));
+    const target = restaurants.find((r) => r.id === id);
+    if (!target) return;
+    const next: 'active' | 'suspended' = target.status === 'active' ? 'suspended' : 'active';
+    handleChangeTenantStatus(id, next);
   };
 
   const handleOpenView = (rest: Restaurant) => {
@@ -205,6 +270,10 @@ export default function SuperAdminRestaurantsPage() {
           <span>Onboard New Restaurant</span>
         </button>
       </div>
+
+      {/* Status / Error Alerts */}
+      {apiNotice && <div className="alert alert-success py-2 small mb-3">{apiNotice}</div>}
+      {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
 
       {/* Filter and Search */}
       <div className="app-card p-3 mb-4 bg-white shadow-sm">
@@ -465,16 +534,15 @@ export default function SuperAdminRestaurantsPage() {
             <div>
               <div className="row g-2 mb-3">
                 <div className="col-12 col-md-6">
-                  <label className="form-label small fw-semibold text-navy">Assign Franchise / Owner</label>
-                  <select
-                    className="form-select"
+                  <label className="form-label small fw-semibold text-navy">Owner Name</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder="Vikram Singhania"
                     value={onboardingData.ownerName}
                     onChange={(e) => setOnboardingData({ ...onboardingData, ownerName: e.target.value })}
-                  >
-                    {SAMPLE_PLATFORM_OWNERS.map(o => (
-                      <option key={o.id} value={o.name}>{o.name} ({o.email})</option>
-                    ))}
-                  </select>
+                    required
+                  />
                 </div>
                 <div className="col-12 col-md-6">
                   <label className="form-label small fw-semibold text-navy">Owner Email</label>
@@ -489,7 +557,7 @@ export default function SuperAdminRestaurantsPage() {
               </div>
 
               <div className="row g-2 mb-3">
-                <div className="col-12 col-md-6">
+                <div className="col-12 col-md-4">
                   <label className="form-label small fw-semibold text-navy">Contact Phone</label>
                   <input
                     type="tel"
@@ -499,16 +567,26 @@ export default function SuperAdminRestaurantsPage() {
                     required
                   />
                 </div>
-                <div className="col-12 col-md-6">
-                  <label className="form-label small fw-semibold text-navy">Initial Branch Count</label>
+                <div className="col-12 col-md-4">
+                  <label className="form-label small fw-semibold text-navy">Owner Initial Password</label>
                   <input
-                    type="number"
-                    min={1}
-                    max={50}
+                    type="password"
                     className="form-control"
-                    value={onboardingData.branchCount}
-                    onChange={(e) => setOnboardingData({ ...onboardingData, branchCount: Number(e.target.value) })}
+                    value={onboardingData.ownerPassword}
+                    onChange={(e) => setOnboardingData({ ...onboardingData, ownerPassword: e.target.value })}
+                    required
                   />
+                </div>
+                <div className="col-12 col-md-4">
+                  <label className="form-label small fw-semibold text-navy">Billing Cycle</label>
+                  <select
+                    className="form-select"
+                    value={onboardingData.billingCycle}
+                    onChange={(e) => setOnboardingData({ ...onboardingData, billingCycle: e.target.value })}
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="yearly">Yearly</option>
+                  </select>
                 </div>
               </div>
 

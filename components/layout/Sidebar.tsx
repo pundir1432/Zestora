@@ -4,6 +4,7 @@ import React, { useRef, useEffect, useLayoutEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { useHospitality } from '@/context/HospitalityContext';
 import {
   BiSolidDashboard,
@@ -97,7 +98,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const pathname = usePathname();
-  const { role, user, logout } = useAuth();
+  const { role, user, currentRestaurant, logout } = useAuth();
+  const { isConnected } = useSocket();
   const {
     t,
     activeProperty,
@@ -197,13 +199,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const bistroLinks: NavItem[] = [
     { section: 'MANAGEMENT CONSOLE', label: 'Dashboard', href: '/owner/dashboard', icon: BiSolidDashboard },
-    { section: 'MANAGEMENT CONSOLE', label: 'Live Operations', href: '/queue-board', icon: BiTv, badge: readyCount > 0 ? `${readyCount} Ready` : 'Live', badgeColor: 'bg-emerald text-white' },
-    { section: 'MANAGEMENT CONSOLE', label: 'Sales & Analytics', href: '/owner/reports', icon: BiBarChartAlt2 },
+    { section: 'MANAGEMENT CONSOLE', label: 'POS / Billing', href: '/owner/pos', icon: MdOutlinePointOfSale },
+    { section: 'MANAGEMENT CONSOLE', label: 'Captain App', href: '/owner/captain', icon: BiUserCheck },
+    { section: 'MANAGEMENT CONSOLE', label: 'Tables & QR Codes', href: '/owner/tables', icon: MdTableRestaurant },
+    { section: 'MANAGEMENT CONSOLE', label: 'Kitchen KDS & Timers', href: '/owner/kot', icon: TbToolsKitchen2 },
+    { section: 'MANAGEMENT CONSOLE', label: 'Live TV Queue Board', href: '/queue-board', icon: BiTv, badge: readyCount > 0 ? `${readyCount} Ready` : 'Live', badgeColor: 'bg-emerald text-white' },
+    { section: 'MANAGEMENT CONSOLE', label: 'Orders & Bills', href: '/owner/orders', icon: BiReceipt },
+    { section: 'MANAGEMENT CONSOLE', label: 'Invoices & Payments', href: '/owner/invoices', icon: TbFileInvoice },
+    { section: 'MANAGEMENT CONSOLE', label: 'Sales & GST Reports', href: '/owner/reports', icon: BiBarChartAlt2 },
     { section: 'MANAGEMENT CONSOLE', label: 'Menu Engineering', href: '/owner/menu', icon: BiFoodMenu },
-    { section: 'MANAGEMENT CONSOLE', label: 'Inventory & Recipes', href: '/owner/recipes', icon: BiDish },
-    { section: 'MANAGEMENT CONSOLE', label: 'Staff & Attendance', href: '/owner/staff', icon: FiUsers },
-    { section: 'MANAGEMENT CONSOLE', label: 'Multi-Store Sync', href: '/owner/sync-center', icon: BiSync },
-    { section: 'MANAGEMENT CONSOLE', label: 'Hardware & Terminals', href: '/owner/devices', icon: BiDevices },
+    { section: 'MANAGEMENT CONSOLE', label: 'Inventory & Stock', href: '/owner/inventory', icon: BiPackage },
+    { section: 'MANAGEMENT CONSOLE', label: 'Recipe Costing (BOM)', href: '/owner/recipes', icon: BiDish },
+    { section: 'MANAGEMENT CONSOLE', label: 'Staff & OTP Invites', href: '/owner/staff', icon: FiUsers },
+    { section: 'MANAGEMENT CONSOLE', label: 'Roles & Limits', href: '/owner/roles', icon: BiShieldQuarter },
+    { section: 'MANAGEMENT CONSOLE', label: 'Properties & Outlets', href: '/owner/branches', icon: BiBuilding },
+    { section: 'MANAGEMENT CONSOLE', label: 'Devices & Sessions', href: '/owner/devices', icon: BiDevices },
+    { section: 'MANAGEMENT CONSOLE', label: 'Approvals & Audit', href: '/owner/approvals', icon: BiCheckShield },
+    { section: 'MANAGEMENT CONSOLE', label: 'Notifications', href: '/owner/notifications', icon: BiBell },
+    { section: 'MANAGEMENT CONSOLE', label: 'Integrations', href: '/owner/integrations', icon: BiPlug },
+    { section: 'MANAGEMENT CONSOLE', label: 'Plans & Subscriptions', href: '/owner/subscription', icon: BiCreditCard },
+    { section: 'MANAGEMENT CONSOLE', label: 'Audit Trail', href: '/owner/audit', icon: BiShieldAlt2 },
+    { section: 'MANAGEMENT CONSOLE', label: 'Settings & Security', href: '/owner/settings', icon: BiCog },
   ];
 
   const activeLinks: NavItem[] = isSuperAdmin ? superAdminLinks : bistroLinks;
@@ -259,12 +275,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <BiDish size={22} />
             </div>
             {!collapsed && (
-              <div className="d-flex flex-column justify-content-center" style={{ lineHeight: 1.15 }}>
+              <div className="d-flex flex-column justify-content-center overflow-hidden" style={{ lineHeight: 1.15 }}>
                 <span
-                  className="fw-bold fs-6 text-white tracking-wide"
-                  style={{ letterSpacing: '0.2px' }}
+                  className="fw-bold fs-6 text-white tracking-wide text-truncate"
+                  style={{ letterSpacing: '0.2px', maxWidth: '150px' }}
                 >
-                  The Amber Oak
+                  {currentRestaurant?.name || 'Zestora POS'}
                 </span>
                 <span className="text-primary-subtle fw-semibold mt-1" style={{ fontSize: '9.5px', letterSpacing: '0.08em', color: '#818CF8' }}>
                   BISTRO POS PORTAL
@@ -364,7 +380,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </ul>
         </div>
 
-        {/* Connected Terminals Status Banner (Figma Match) */}
+        {/* Connected Terminals Status Banner */}
         {!collapsed && (
           <div
             className="p-2 mx-2 mb-2 rounded-3 d-flex align-items-center justify-content-between"
@@ -372,20 +388,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <div className="d-flex align-items-center gap-2 overflow-hidden">
               <span
-                className="d-inline-block rounded-circle bg-success flex-shrink-0"
-                style={{ width: '8px', height: '8px', boxShadow: '0 0 8px #10B981' }}
+                className={`d-inline-block rounded-circle flex-shrink-0 ${isConnected ? 'bg-success' : 'bg-warning'}`}
+                style={{ width: '8px', height: '8px', boxShadow: isConnected ? '0 0 8px #10B981' : undefined }}
               />
               <span className="text-white small text-truncate" style={{ fontSize: '11px' }}>
-                Terminals Connected
+                {isConnected ? 'Socket Sync Live' : 'REST Sync Active'}
               </span>
             </div>
             <span className="text-white-50 small" style={{ fontSize: '10.5px' }}>
-              6 POS &bull; 4 KDS
+              {currentRestaurant?.branches?.length || 1} Outlet
             </span>
           </div>
         )}
 
-        {/* User Footer: Amit Sharma - General Manager (Figma Match) */}
+        {/* Dynamic Logged-in User Footer */}
         <div
           className="p-3 border-0"
           style={{
@@ -396,18 +412,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="d-flex align-items-center justify-content-between">
             <div className="d-flex align-items-center overflow-hidden">
               <img
-                src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=80&h=80&q=80"
-                alt="Amit Sharma"
+                src={user?.avatar || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=80&h=80&q=80'}
+                alt={user?.name || 'User'}
                 className="rounded-circle flex-shrink-0"
                 style={{ width: '36px', height: '36px', objectFit: 'cover', border: '2px solid #6366F1' }}
               />
               {!collapsed && (
                 <div className="ms-2 overflow-hidden">
                   <div className="text-white text-truncate fw-semibold" style={{ fontSize: '12.5px' }}>
-                    Amit Sharma
+                    {user?.name || 'Owner'}
                   </div>
                   <div className="text-white-50 text-truncate" style={{ fontSize: '10.5px' }}>
-                    General Manager
+                    {user?.roleTitle || 'Restaurant Admin'}
                   </div>
                 </div>
               )}

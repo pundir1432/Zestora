@@ -1,11 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { useAuth } from '@/context/AuthContext';
 import { SAMPLE_MENU_ITEMS, MENU_CATEGORIES } from '@/data/menuData';
 import { MenuItem, MenuCategoryType, MenuCategory } from '@/types/menu';
 import { Modal } from '@/components/common/Modal';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken, isValidObjectId, resolveMediaUrl } from '@/lib/api';
 import { 
   BiSearch, 
   BiPlus, 
@@ -23,6 +26,7 @@ import {
 } from 'react-icons/bi';
 
 export default function MenuManagementPage() {
+  const { currentBranch } = useAuth();
   const [items, setItems] = useState<MenuItem[]>(SAMPLE_MENU_ITEMS);
   const [categories, setCategories] = useState<MenuCategory[]>(MENU_CATEGORIES);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -30,6 +34,9 @@ export default function MenuManagementPage() {
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [searchTerm, setSearchTerm] = useState('');
   const [vegFilter, setVegFilter] = useState<'all' | 'veg' | 'non-veg'>('all');
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -38,6 +45,8 @@ export default function MenuManagementPage() {
   const [isCatModalOpen, setIsCatModalOpen] = useState(false);
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string>('');
 
   // Form states
   const [formData, setFormData] = useState({
@@ -45,6 +54,7 @@ export default function MenuManagementPage() {
     category: 'Starters' as MenuCategoryType,
     description: '',
     price: 250,
+    gstRate: 5,
     discountedPrice: '',
     isVeg: true,
     isAvailable: true,
@@ -57,6 +67,47 @@ export default function MenuManagementPage() {
     isCustomCake: false,
     kitchenStation: 'Main Kitchen' as 'Main Kitchen' | 'Bakery' | 'Beverage Counter' | 'Pizza Station',
   });
+
+  const activeOutletId = isValidObjectId(currentBranch?.id) ? currentBranch!.id : '';
+
+  const loadMenu = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const data = await backendService.getMenu({
+        outletId: activeOutletId || undefined,
+        search: searchTerm.trim() || undefined,
+      });
+      const list: any[] = Array.isArray(data) ? data : data?.items || data?.menuItems || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped: MenuItem[] = list.map((m: any) => ({
+          id: m._id || m.id,
+          name: m.name,
+          category: (m.category || 'Main Course') as MenuCategoryType,
+          description: m.description || '',
+          price: Number(m.price || 0),
+          discountedPrice: m.discountedPrice ? Number(m.discountedPrice) : undefined,
+          isVeg: m.isVeg !== false,
+          isAvailable: m.isAvailable !== false,
+          isPopular: !!m.isPopular,
+          image: resolveMediaUrl(m.image) || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=400&h=300&q=80',
+          preparationTime: Number(m.prepTimeMinutes || m.preparationTime || 15),
+          timingTag: m.timingTag || 'All Day',
+          kitchenStation: m.kitchenStation || 'Main Kitchen',
+          gstRate: Number(m.gstRate ?? 5),
+        } as MenuItem & { gstRate?: number }));
+        setItems(mapped);
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeOutletId, searchTerm]);
+
+  useEffect(() => {
+    loadMenu();
+  }, [loadMenu]);
 
   const [newCatName, setNewCatName] = useState('');
 
@@ -76,21 +127,38 @@ export default function MenuManagementPage() {
   });
 
   // Toggle availability instantly (In Stock / Out of Stock)
-  const handleToggleAvailability = (id: string) => {
-    setItems(prev => prev.map(item => {
-      if (item.id === id) {
-        return { ...item, isAvailable: !item.isAvailable };
-      }
-      return item;
-    }));
+  const handleToggleAvailability = async (id: string) => {
+    const target = items.find((i) => i.id === id);
+    if (!target) return;
+    const nextAvail = !target.isAvailable;
+    setItems(prev => prev.map(item => (item.id === id ? { ...item, isAvailable: nextAvail } : item)));
+    try {
+      await backendService.updateMenuItem(id, { isAvailable: nextAvail });
+    } catch {
+      // Keep local update if offline
+    }
+  };
+
+  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    setImageFile(file);
+    if (file) {
+      const objectUrl = URL.createObjectURL(file);
+      setImagePreviewUrl(objectUrl);
+    } else {
+      setImagePreviewUrl('');
+    }
   };
 
   const handleOpenAdd = () => {
+    setImageFile(null);
+    setImagePreviewUrl('');
     setFormData({
       name: '',
       category: 'Starters',
       description: '',
       price: 250,
+      gstRate: 5,
       discountedPrice: '',
       isVeg: true,
       isAvailable: true,
@@ -106,37 +174,63 @@ export default function MenuManagementPage() {
     setIsAddModalOpen(true);
   };
 
-  const handleSaveAdd = (e: React.FormEvent) => {
+  const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newItem: MenuItem = {
-      id: `item-${Date.now()}`,
-      name: formData.name,
-      category: formData.category,
-      description: formData.description,
-      price: Number(formData.price),
-      discountedPrice: formData.discountedPrice ? Number(formData.discountedPrice) : undefined,
-      isVeg: formData.isVeg,
-      isAvailable: formData.isAvailable,
-      isPopular: formData.isPopular,
-      image: formData.image,
-      preparationTime: Number(formData.preparationTime),
-      timingTag: formData.timingTag,
-      isWeightBased: formData.isWeightBased,
-      pricePerKg: formData.isWeightBased ? Number(formData.pricePerKg) : undefined,
-      isCustomCake: formData.isCustomCake,
-      kitchenStation: formData.kitchenStation,
-    };
-    setItems([newItem, ...items]);
-    setIsAddModalOpen(false);
+    setApiError('');
+    try {
+      const created = await backendService.createMenuItem({
+        outletId: activeOutletId || undefined,
+        name: formData.name,
+        category: formData.category,
+        price: Number(formData.price),
+        gstRate: Number(formData.gstRate),
+        prepTimeMinutes: Number(formData.preparationTime),
+        isVeg: formData.isVeg,
+        isAvailable: formData.isAvailable,
+        description: formData.description,
+        image: formData.image,
+        imageFile,
+      });
+      const m = created?.menuItem || created?.item || created;
+      const newItem: MenuItem = {
+        id: m?._id || m?.id || `item-${Date.now()}`,
+        name: formData.name,
+        category: formData.category,
+        description: formData.description,
+        price: Number(formData.price),
+        discountedPrice: formData.discountedPrice ? Number(formData.discountedPrice) : undefined,
+        isVeg: formData.isVeg,
+        isAvailable: formData.isAvailable,
+        isPopular: formData.isPopular,
+        image: resolveMediaUrl(m?.image) || imagePreviewUrl || formData.image,
+        preparationTime: Number(formData.preparationTime),
+        timingTag: formData.timingTag,
+        isWeightBased: formData.isWeightBased,
+        pricePerKg: formData.isWeightBased ? Number(formData.pricePerKg) : undefined,
+        isCustomCake: formData.isCustomCake,
+        kitchenStation: formData.kitchenStation,
+      };
+      setItems([newItem, ...items]);
+      setImageFile(null);
+      setImagePreviewUrl('');
+      setApiNotice(`Saved "${newItem.name}" to menu.`);
+      setTimeout(() => setApiNotice(''), 3000);
+      setIsAddModalOpen(false);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to create menu item.'));
+    }
   };
 
   const handleOpenEdit = (item: MenuItem) => {
     setSelectedItem(item);
+    setImageFile(null);
+    setImagePreviewUrl('');
     setFormData({
       name: item.name,
       category: item.category,
       description: item.description,
       price: item.price,
+      gstRate: (item as any).gstRate ?? 5,
       discountedPrice: item.discountedPrice ? String(item.discountedPrice) : '',
       isVeg: item.isVeg,
       isAvailable: item.isAvailable,
@@ -152,9 +246,28 @@ export default function MenuManagementPage() {
     setIsEditModalOpen(true);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
+    let updatedImgUrl: string | undefined;
+    try {
+      const updatedRes = await backendService.updateMenuItem(selectedItem.id, {
+        name: formData.name,
+        category: formData.category,
+        description: formData.description,
+        price: Number(formData.price),
+        gstRate: Number(formData.gstRate),
+        prepTimeMinutes: Number(formData.preparationTime),
+        isVeg: formData.isVeg,
+        isAvailable: formData.isAvailable,
+        image: formData.image,
+        imageFile,
+      });
+      const um = updatedRes?.menuItem || updatedRes?.item || updatedRes;
+      updatedImgUrl = resolveMediaUrl(um?.image);
+    } catch {
+      // ignore if offline
+    }
     setItems(prev => prev.map(item => {
       if (item.id === selectedItem.id) {
         return {
@@ -167,7 +280,7 @@ export default function MenuManagementPage() {
           isVeg: formData.isVeg,
           isAvailable: formData.isAvailable,
           isPopular: formData.isPopular,
-          image: formData.image,
+          image: updatedImgUrl || imagePreviewUrl || formData.image,
           preparationTime: Number(formData.preparationTime),
           timingTag: formData.timingTag,
           isWeightBased: formData.isWeightBased,
@@ -178,6 +291,8 @@ export default function MenuManagementPage() {
       }
       return item;
     }));
+    setImageFile(null);
+    setImagePreviewUrl('');
     setIsEditModalOpen(false);
   };
 
@@ -186,8 +301,13 @@ export default function MenuManagementPage() {
     setIsDeleteModalOpen(true);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!selectedItem) return;
+    try {
+      await backendService.deleteMenuItem(selectedItem.id);
+    } catch {
+      // ignore if offline
+    }
     setItems(items.filter(i => i.id !== selectedItem.id));
     setIsDeleteModalOpen(false);
   };
@@ -251,6 +371,10 @@ export default function MenuManagementPage() {
           </button>
         </div>
       </div>
+
+      {/* Status Alerts */}
+      {apiNotice && <div className="alert alert-success py-2 small mb-3">{apiNotice}</div>}
+      {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
 
       {/* Filter and Search Bar */}
       <div className="app-card p-3 mb-4 bg-white">
@@ -681,7 +805,7 @@ export default function MenuManagementPage() {
           </div>
 
           <div className="row g-2 mb-3">
-            <div className="col-6">
+            <div className="col-4">
               <label className="form-label small fw-semibold text-navy">Base Price (₹)</label>
               <input
                 type="number"
@@ -691,12 +815,25 @@ export default function MenuManagementPage() {
                 required
               />
             </div>
-            <div className="col-6">
-              <label className="form-label small fw-semibold text-navy">Offer Price (Optional ₹)</label>
+            <div className="col-4">
+              <label className="form-label small fw-semibold text-navy">GST Rate (%)</label>
+              <select
+                className="form-select form-select-sm border-subtle"
+                value={formData.gstRate}
+                onChange={(e) => setFormData({ ...formData, gstRate: Number(e.target.value) })}
+              >
+                <option value={0}>0% GST</option>
+                <option value={5}>5% GST</option>
+                <option value={12}>12% GST</option>
+                <option value={18}>18% GST</option>
+              </select>
+            </div>
+            <div className="col-4">
+              <label className="form-label small fw-semibold text-navy">Offer Price (₹)</label>
               <input
                 type="number"
                 className="form-control form-control-sm border-subtle"
-                placeholder="Discounted"
+                placeholder="Optional"
                 value={formData.discountedPrice}
                 onChange={(e) => setFormData({ ...formData, discountedPrice: e.target.value })}
               />
@@ -771,6 +908,37 @@ export default function MenuManagementPage() {
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
             />
+          </div>
+
+          <div className="mb-3">
+            <label className="form-label small fw-semibold text-navy">Dish Image (File Upload or URL)</label>
+            <div className="d-flex align-items-center gap-3 p-2 rounded-3 border border-subtle bg-light">
+              <img
+                src={imagePreviewUrl || formData.image || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=400&h=300&q=80'}
+                alt="Preview"
+                className="rounded-2 object-fit-cover flex-shrink-0"
+                style={{ width: '58px', height: '58px' }}
+              />
+              <div className="flex-grow-1 d-flex flex-column gap-1.5">
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="form-control form-control-sm border-subtle"
+                  onChange={handleImageFileChange}
+                />
+                <input
+                  type="url"
+                  className="form-control form-control-sm border-subtle"
+                  placeholder="Or paste image URL (https://...)"
+                  value={formData.image}
+                  onChange={(e) => {
+                    setImageFile(null);
+                    setImagePreviewUrl('');
+                    setFormData({ ...formData, image: e.target.value });
+                  }}
+                />
+              </div>
+            </div>
           </div>
 
           <div className="d-flex justify-content-end gap-2 pt-2 border-top border-subtle">
@@ -863,6 +1031,37 @@ export default function MenuManagementPage() {
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
             />
+          </div>
+
+          <div className="mb-3">
+            <label className="form-label small fw-semibold text-navy">Dish Image (File Upload or URL)</label>
+            <div className="d-flex align-items-center gap-3 p-2 rounded-3 border border-subtle bg-light">
+              <img
+                src={imagePreviewUrl || formData.image || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=400&h=300&q=80'}
+                alt="Preview"
+                className="rounded-2 object-fit-cover flex-shrink-0"
+                style={{ width: '58px', height: '58px' }}
+              />
+              <div className="flex-grow-1 d-flex flex-column gap-1.5">
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="form-control form-control-sm border-subtle"
+                  onChange={handleImageFileChange}
+                />
+                <input
+                  type="url"
+                  className="form-control form-control-sm border-subtle"
+                  placeholder="Or paste image URL (https://...)"
+                  value={formData.image}
+                  onChange={(e) => {
+                    setImageFile(null);
+                    setImagePreviewUrl('');
+                    setFormData({ ...formData, image: e.target.value });
+                  }}
+                />
+              </div>
+            </div>
           </div>
 
           <div className="d-flex justify-content-end gap-2 pt-2 border-top border-subtle">

@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import DashboardLayout from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/context/AuthContext';
 import { SUBSCRIPTION_PLANS } from '@/data/subscriptionData';
 import { formatNumber } from '@/utils/formatters';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage } from '@/lib/api';
 import {
   BiCreditCard,
   BiCheckCircle,
@@ -47,6 +49,47 @@ export default function OwnerSubscriptionPage() {
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [autoRenewState, setAutoRenewState] = useState(autoRenew);
+  const [backendPlans, setBackendPlans] = useState<any[]>([]);
+  const [backendSub, setBackendSub] = useState<any>(null);
+  const [subNotice, setSubNotice] = useState('');
+
+  const loadSubscriptionData = useCallback(async () => {
+    try {
+      const [plansRes, subsRes] = await Promise.allSettled([
+        backendService.getPlans(),
+        backendService.getSubscriptions(),
+      ]);
+      if (plansRes.status === 'fulfilled') {
+        const plist = Array.isArray(plansRes.value) ? plansRes.value : plansRes.value?.plans || [];
+        setBackendPlans(plist);
+      }
+      if (subsRes.status === 'fulfilled') {
+        const slist = Array.isArray(subsRes.value) ? subsRes.value : subsRes.value?.subscriptions || [subsRes.value];
+        if (slist.length > 0 && slist[0]) {
+          setBackendSub(slist[0]);
+        }
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSubscriptionData();
+  }, [loadSubscriptionData]);
+
+  const handleCancelSubscription = async () => {
+    const subId = backendSub?._id || backendSub?.id;
+    if (!subId) return;
+    try {
+      await backendService.cancelSubscription(subId);
+      setSubscriptionStatus('Cancelled');
+      setSubNotice('Subscription cancelled on backend.');
+      await loadSubscriptionData();
+    } catch (err: any) {
+      setSubNotice(getApiErrorMessage(err, 'Unable to cancel subscription.'));
+    }
+  };
 
   // Billing history
   const [billingHistory, setBillingHistory] = useState([
@@ -106,14 +149,32 @@ export default function OwnerSubscriptionPage() {
           </p>
         </div>
 
-        <Link
-          href={`/owner/subscription/checkout?plan=${encodeURIComponent(subscriptionPlan || 'Professional')}&cycle=${billingCycle}`}
-          className="btn btn-brand text-white btn-sm d-flex align-items-center gap-2 shadow-sm px-3 py-2 fw-semibold"
-        >
-          <BiCreditCard size={18} />
-          <span>{subscriptionStatus === 'Trial' ? 'Upgrade to Paid Plan' : 'Renew / Change Plan'}</span>
-        </Link>
+        <div className="d-flex gap-2 align-items-center">
+          {backendSub && (
+            <button
+              type="button"
+              onClick={handleCancelSubscription}
+              className="btn btn-outline-danger btn-sm fw-semibold"
+            >
+              Cancel Subscription
+            </button>
+          )}
+          <Link
+            href={`/owner/subscription/checkout?plan=${encodeURIComponent(subscriptionPlan || 'Professional')}&cycle=${billingCycle}`}
+            className="btn btn-brand text-white btn-sm d-flex align-items-center gap-2 shadow-sm px-3 py-2 fw-semibold"
+          >
+            <BiCreditCard size={18} />
+            <span>{subscriptionStatus === 'Trial' ? 'Upgrade to Paid Plan' : 'Renew / Change Plan'}</span>
+          </Link>
+        </div>
       </div>
+
+      {subNotice && <div className="alert alert-info py-2 small mb-3">{subNotice}</div>}
+      {backendPlans.length > 0 && (
+        <div className="alert alert-light border small mb-3">
+          Live Backend Plans Loaded: <strong>{backendPlans.map((p: any) => p.name || p.code).join(', ')}</strong>
+        </div>
+      )}
 
       {/* LIFECYCLE DEMO SIMULATOR TOOLBAR */}
       <div className="p-3 mb-4 rounded-3 border bg-white shadow-sm">

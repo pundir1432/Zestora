@@ -12,6 +12,14 @@ import { Restaurant, Branch, BusinessFeatures, RestaurantTable, BusinessType } f
 import { Order, OrderStatus } from '@/types/order';
 import { InventoryItem } from '@/types/inventory';
 import { getDefaultFeaturesForBusinessType } from '@/data/businessTypesData';
+import {
+  getAccessToken,
+  setAuthTokens,
+  clearAllAuthData,
+  getApiErrorMessage,
+  isValidObjectId,
+} from '@/lib/api';
+import { backendService } from '@/lib/backendService';
 
 export interface RecipeDeductionLog {
   id: string;
@@ -50,9 +58,14 @@ interface AuthContextType {
   currentRestaurant: Restaurant;
   currentBranch: Branch | null; // null means 'All Branches'
   isStoreOnline: boolean;
+  capabilities: string[];
+  authRealm: 'restaurant' | 'platform';
   loginAsRole: (role: UserRole) => void;
   login: (email: string, pass: string) => boolean;
+  loginWithBackend: (identifier: string, password: string, realm?: 'restaurant' | 'platform') => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
+  logoutAll: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   switchRole: (role: UserRole) => void;
   switchRestaurant: (restId: string) => void;
   switchBranch: (branchId: string | 'all') => void;
@@ -141,6 +154,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
+  const [capabilities, setCapabilities] = useState<string[]>([]);
+  const [authRealm, setAuthRealm] = useState<'restaurant' | 'platform'>('restaurant');
 
   // Live Shared State
   const [orders, setOrders] = useState<Order[]>(SAMPLE_ORDERS);
@@ -176,11 +191,145 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     defaultGraceDays: 7,
   });
 
-  // Hydrate from sessionStorage (auth) and localStorage (tenant data) on client side
+  // Map backend user role string to frontend UserRole
+  const mapBackendRole = (rawRole?: string, realm: 'restaurant' | 'platform' = 'restaurant'): UserRole => {
+    if (realm === 'platform') return 'super_admin';
+    const r = (rawRole || '').toLowerCase();
+    if (r === 'super_admin' || r === 'platform_admin') return 'super_admin';
+    if (r === 'branch_manager' || r === 'manager' || r === 'outlet_manager') return 'branch_manager';
+    if (r === 'kitchen_staff' || r === 'kitchen' || r === 'chef' || r === 'kds') return 'kitchen_staff';
+    if (r === 'cashier' || r === 'pos_operator') return 'cashier';
+    if (r === 'waiter' || r === 'captain' || r === 'steward') return 'waiter';
+    if (r === 'accountant' || r === 'finance') return 'accountant';
+    return 'restaurant_owner';
+  };
+
+  // Sync outlets & tenant from backend when authenticated
+  const syncBackendTenantAndOutlets = async (tenantObj?: any, activeUser?: any, realm: 'restaurant' | 'platform' = 'restaurant') => {
+    if (realm === 'platform') return;
+    try {
+      const outletsRes = await backendService.getOutlets();
+      const outletList: any[] = Array.isArray(outletsRes) ? outletsRes : outletsRes?.outlets || [];
+      if (outletList.length > 0) {
+        const mappedBranches: Branch[] = outletList.map((o: any) => ({
+          id: o._id || o.id,
+          name: o.name || 'Main Outlet',
+          code: o.code || 'OUT-01',
+          restaurantId: tenantObj?._id || tenantObj?.id || currentRestaurant.id,
+          address: o.address || '',
+          city: o.city || 'Bengaluru',
+          pincode: o.pincode || '560001',
+          phone: o.phone || activeUser?.phone || '',
+          managerName: o.managerName || activeUser?.name || 'Manager',
+          managerPhone: o.phone || '',
+          managerEmail: activeUser?.email || '',
+          openingHours: o.openingHours || '11:00 AM - 11:30 PM',
+          seatingCapacity: o.seatingCapacity || 60,
+          tablesCount: o.tablesCount || 12,
+          status: o.status === 'inactive' ? 'inactive' : 'active',
+          dailyRevenue: 0,
+          activeOrdersCount: 0,
+        }));
+        const updatedRest: Restaurant = {
+          ...currentRestaurant,
+          id: tenantObj?._id || tenantObj?.id || currentRestaurant.id,
+          name: tenantObj?.name || tenantObj?.tenantName || currentRestaurant.name,
+          branches: mappedBranches,
+        };
+        setCurrentRestaurant(updatedRest);
+        setCurrentBranch(mappedBranches[0]);
+        setBusinesses((prev) => [updatedRest, ...prev.filter((b) => b.id !== updatedRest.id)]);
+      } else if (tenantObj || isValidObjectId(activeUser?.outletId)) {
+        const fallbackOutletBranch: Branch[] = isValidObjectId(activeUser?.outletId)
+          ? [
+              {
+                id: activeUser.outletId,
+                name: activeUser.outletName || tenantObj?.name || 'Main Outlet',
+                code: 'OUT-01',
+                restaurantId: tenantObj?._id || tenantObj?.id || currentRestaurant.id,
+                address: tenantObj?.address || '',
+                city: tenantObj?.city || 'Bengaluru',
+                pincode: '560001',
+                phone: activeUser?.phone || '',
+                managerName: activeUser?.name || 'Owner',
+                managerPhone: activeUser?.phone || '',
+                managerEmail: activeUser?.email || '',
+                openingHours: '11:00 AM - 11:30 PM',
+                seatingCapacity: 60,
+                tablesCount: 12,
+                status: 'active',
+                dailyRevenue: 0,
+                activeOrdersCount: 0,
+              },
+            ]
+          : [];
+        const updatedRest: Restaurant = {
+          ...currentRestaurant,
+          id: tenantObj?._id || tenantObj?.id || currentRestaurant.id,
+          name: tenantObj?.name || tenantObj?.tenantName || currentRestaurant.name,
+          branches: fallbackOutletBranch,
+        };
+        setCurrentRestaurant(updatedRest);
+        setCurrentBranch(fallbackOutletBranch[0] || null);
+      }
+    } catch {
+      // Keep fallback local branches if backend outlets call isn't populated
+    }
+  };
+
+  const refreshProfile = async () => {
+    const token = getAccessToken();
+    if (!token) return;
+    const savedRealm = (typeof window !== 'undefined' && localStorage.getItem('zestora_auth_realm') === 'platform')
+      ? 'platform'
+      : 'restaurant';
+    setAuthRealm(savedRealm);
+    if (savedRealm === 'platform') return;
+
+    try {
+      const meData = await backendService.getMe();
+      const meUser = meData?.user || meData;
+      const meTenant = meData?.tenant || meUser?.tenant;
+      if (meUser) {
+        const mappedRole = mapBackendRole(meUser.role, savedRealm);
+        const profile: UserProfile = {
+          id: meUser._id || meUser.id || 'user-live',
+          name: meUser.name || meUser.fullName || 'Owner',
+          email: meUser.email || '',
+          role: mappedRole,
+          roleTitle: meUser.role || mappedRole,
+          avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&h=120&q=80',
+          phone: meUser.phone || '',
+          restaurantId: meTenant?._id || meTenant?.id || currentRestaurant.id,
+          restaurantName: meTenant?.name || currentRestaurant.name,
+          branchId: meUser.outletId || currentBranch?.id,
+        };
+        persistAuthSession(profile, mappedRole);
+        await syncBackendTenantAndOutlets(meTenant, meUser, savedRealm);
+      }
+      const capRes = await backendService.getCapabilities();
+      const capList = Array.isArray(capRes) ? capRes : capRes?.capabilities || [];
+      setCapabilities(capList);
+    } catch {
+      // Interceptor handles 401 forceLogout automatically
+    }
+  };
+
+  // Hydrate from sessionStorage / localStorage / backend JWT on client side
   useEffect(() => {
+    const handleForceLogoutEvent = () => {
+      setUser(null);
+      setIsAuthenticated(false);
+      setCapabilities([]);
+    };
+
     if (typeof window !== 'undefined') {
+      window.addEventListener('zestora:force-logout', handleForceLogoutEvent);
       try {
-        const storedSession = sessionStorage.getItem('zestora_auth_session');
+        const storedSession = sessionStorage.getItem('zestora_auth_session') || localStorage.getItem('zestora_auth_session');
+        const savedRealm = localStorage.getItem('zestora_auth_realm') === 'platform' ? 'platform' : 'restaurant';
+        setAuthRealm(savedRealm);
+
         if (storedSession) {
           const parsedSession = JSON.parse(storedSession);
           if (parsedSession && parsedSession.user && parsedSession.role) {
@@ -190,18 +339,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
 
-        const storedBusinesses = localStorage.getItem('saas_businesses');
-        if (storedBusinesses) {
-          const parsed = JSON.parse(storedBusinesses);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setBusinesses(parsed);
-            setCurrentRestaurant(parsed[0]);
-            setCurrentBranch(parsed[0].branches[0] || null);
-            if (parsed[0].subscriptionStatus) {
-              setSubStatus(parsed[0].subscriptionStatus);
-            }
-            if (parsed[0].subscriptionPlan) {
-              setSubPlan(parsed[0].subscriptionPlan as any);
+        const token = getAccessToken();
+        if (token) {
+          refreshProfile();
+        } else {
+          const storedBusinesses = localStorage.getItem('saas_businesses');
+          if (storedBusinesses) {
+            const parsed = JSON.parse(storedBusinesses);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setBusinesses(parsed);
+              setCurrentRestaurant(parsed[0]);
+              setCurrentBranch(parsed[0].branches[0] || null);
+              if (parsed[0].subscriptionStatus) {
+                setSubStatus(parsed[0].subscriptionStatus);
+              }
+              if (parsed[0].subscriptionPlan) {
+                setSubPlan(parsed[0].subscriptionPlan as any);
+              }
             }
           }
         }
@@ -223,6 +377,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setIsAuthReady(true);
       }
     }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('zestora:force-logout', handleForceLogoutEvent);
+      }
+    };
   }, []);
 
   // Sync businesses to localStorage
@@ -237,14 +396,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Persist active auth session in sessionStorage (cleared automatically when tab/browser is closed)
+  // Persist active auth session in sessionStorage and localStorage
   const persistAuthSession = (nextUser: UserProfile, nextRole: UserRole) => {
     setRole(nextRole);
     setUser(nextUser);
     setIsAuthenticated(true);
     if (typeof window !== 'undefined') {
       try {
-        sessionStorage.setItem('zestora_auth_session', JSON.stringify({ user: nextUser, role: nextRole }));
+        const serialized = JSON.stringify({ user: nextUser, role: nextRole });
+        sessionStorage.setItem('zestora_auth_session', serialized);
+        localStorage.setItem('zestora_auth_session', serialized);
       } catch (err) {
         console.error('Failed to persist auth session', err);
       }
@@ -301,6 +462,87 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     switchRole(selectedRole);
   };
 
+  const loginWithBackend = async (
+    identifier: string,
+    password: string,
+    realm: 'restaurant' | 'platform' = 'restaurant'
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      let data: any;
+      if (realm === 'platform') {
+        data = await backendService.platformLogin(identifier.trim(), password);
+      } else {
+        const trimmed = identifier.trim();
+        const isEmail = trimmed.includes('@');
+        data = await backendService.login(
+          isEmail ? { email: trimmed, password } : { phone: trimmed, password }
+        );
+      }
+
+      const payload = data?.data && (data.data.accessToken || data.data.token) ? data.data : data;
+      const accessToken = payload?.accessToken || payload?.token;
+      const refreshToken = payload?.refreshToken || null;
+      const backendUser = payload?.user || payload?.admin || payload?.owner || {};
+      const backendTenant = payload?.tenant || backendUser?.tenant || null;
+
+      if (!accessToken) {
+        return { success: false, error: 'Authentication response missing access token.' };
+      }
+
+      setAuthTokens(accessToken, refreshToken, realm);
+      setAuthRealm(realm);
+
+      const mappedRole = mapBackendRole(backendUser?.role, realm);
+      const profile: UserProfile = {
+        id: backendUser?._id || backendUser?.id || `user-${mappedRole}`,
+        name: backendUser?.name || backendUser?.fullName || (realm === 'platform' ? 'Platform Admin' : 'Restaurant Owner'),
+        email: backendUser?.email || (identifier.includes('@') ? identifier : ''),
+        role: mappedRole,
+        roleTitle: backendUser?.role || (realm === 'platform' ? 'Super Admin' : 'Restaurant Owner'),
+        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&h=120&q=80',
+        phone: backendUser?.phone || (!identifier.includes('@') ? identifier : ''),
+        restaurantId: backendTenant?._id || backendTenant?.id || currentRestaurant.id,
+        restaurantName: backendTenant?.name || backendTenant?.tenantName || currentRestaurant.name,
+        branchId: backendUser?.outletId || currentBranch?.id,
+      };
+
+      persistAuthSession(profile, mappedRole);
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('zestora:auth-changed'));
+      }
+
+      if (realm === 'restaurant') {
+        await syncBackendTenantAndOutlets(backendTenant, backendUser, realm);
+        try {
+          const capRes = await backendService.getCapabilities();
+          const capList = Array.isArray(capRes) ? capRes : capRes?.capabilities || [];
+          setCapabilities(capList);
+        } catch {
+          // Optional capabilities fetch
+        }
+      }
+
+      if (mappedRole === 'super_admin' || realm === 'platform') {
+        router.push('/super-admin/dashboard');
+      } else if (mappedRole === 'kitchen_staff') {
+        router.push('/owner/kot');
+      } else if (mappedRole === 'cashier') {
+        router.push('/owner/pos');
+      } else if (mappedRole === 'waiter') {
+        router.push('/owner/tables');
+      } else if (mappedRole === 'accountant') {
+        router.push('/owner/reports');
+      } else {
+        router.push('/owner/dashboard');
+      }
+
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: getApiErrorMessage(err, 'Invalid credentials or server unreachable.') };
+    }
+  };
+
   const login = (email: string, pass: string): boolean => {
     const found = DEMO_ACCOUNTS.find(a => a.email.toLowerCase() === email.toLowerCase());
     if (found) {
@@ -313,16 +555,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    const wasPlatform =
+      authRealm === 'platform' ||
+      (typeof window !== 'undefined' && window.location.pathname.startsWith('/super-admin'));
+    const token = getAccessToken();
+    if (token) {
+      backendService.logout().catch(() => {});
+    }
+    clearAllAuthData();
     setUser(null);
     setIsAuthenticated(false);
+    setCapabilities([]);
     if (typeof window !== 'undefined') {
-      try {
-        sessionStorage.removeItem('zestora_auth_session');
-      } catch (err) {
-        console.error('Failed to clear auth session', err);
-      }
+      window.dispatchEvent(new CustomEvent('zestora:auth-changed'));
     }
-    router.push('/login');
+    router.push(wasPlatform ? '/super-admin/login' : '/login');
+  };
+
+  const logoutAll = async () => {
+    const wasPlatform =
+      authRealm === 'platform' ||
+      (typeof window !== 'undefined' && window.location.pathname.startsWith('/super-admin'));
+    try {
+      await backendService.logoutAll();
+    } catch {
+      // ignore if token already invalid
+    } finally {
+      clearAllAuthData();
+      setUser(null);
+      setIsAuthenticated(false);
+      setCapabilities([]);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('zestora:auth-changed'));
+      }
+      router.push(wasPlatform ? '/super-admin/login' : '/login');
+    }
   };
 
   const switchRestaurant = (restId: string) => {
@@ -902,9 +1169,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentRestaurant,
         currentBranch,
         isStoreOnline,
+        capabilities,
+        authRealm,
         loginAsRole,
         login,
+        loginWithBackend,
         logout,
+        logoutAll,
+        refreshProfile,
         switchRole,
         switchRestaurant,
         switchBranch,

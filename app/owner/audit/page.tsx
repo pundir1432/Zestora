@@ -1,15 +1,49 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { PlanGate } from '@/components/common/PlanBadge';
 import { useHospitality } from '@/context/HospitalityContext';
 import { auditService } from '@/services';
+import { backendService } from '@/lib/backendService';
+import { getAccessToken } from '@/lib/api';
 import { formatNumber } from '@/utils/formatters';
 import { BiCheckShield, BiError, BiListOl, BiLockAlt, BiLockOpenAlt } from 'react-icons/bi';
 
 export default function AuditComplianceDayClosePage() {
-  const { auditLogs, dayClose, updateDayClose, createApprovalRequest, appendAuditLog } = useHospitality();
+  const { auditLogs: fallbackAuditLogs, dayClose, updateDayClose, createApprovalRequest, appendAuditLog } = useHospitality();
+  const [auditLogs, setAuditLogs] = useState<any[]>(fallbackAuditLogs);
+
+  const loadAuditLogs = useCallback(async () => {
+    try {
+      const data = await backendService.getAuditLogs();
+      const list = Array.isArray(data) ? data : data?.logs || data?.auditLogs || [];
+      if (list.length > 0 || getAccessToken()) {
+        setAuditLogs(
+          list.map((l: any) => ({
+            id: l._id || l.id,
+            timestamp: l.createdAt ? new Date(l.createdAt).toLocaleString() : l.timestamp || 'Recent',
+            user: l.user?.name || l.actorName || l.user || 'Staff',
+            role: l.actorRole || l.role || 'Operator',
+            device: l.device || 'Web Console',
+            action: l.action || 'Action',
+            objectType: l.entityType || l.objectType || 'Record',
+            objectRef: l.entityId || l.objectRef || '—',
+            oldValue: l.oldValue || '—',
+            newValue: l.newValue || '—',
+            reason: l.reason || l.details || '',
+            severity: l.severity || 'Info',
+          }))
+        );
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAuditLogs();
+  }, [loadAuditLogs]);
   const exceptions = auditService.getExceptions();
   const seriesChecks = auditService.getInvoiceSeriesChecks();
 

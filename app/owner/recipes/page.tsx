@@ -1,8 +1,11 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { useAuth } from '@/context/AuthContext';
+import { backendService } from '@/lib/backendService';
+import { getAccessToken } from '@/lib/api';
 import {
   BiDish,
   BiPlus,
@@ -115,11 +118,117 @@ const INITIAL_BOM_ITEMS: BomItem[] = [
 ];
 
 export default function MenuEngineeringRecipeCosting() {
+  const { currentBranch } = useAuth();
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const [menuDishes, setMenuDishes] = useState<
+    { id: string; name: string; category: string; description: string; price: number; kitchenStation: string }[]
+  >([]);
+  const [selectedDishId, setSelectedDishId] = useState<string>('');
   const [bomItems, setBomItems] = useState<BomItem[]>(INITIAL_BOM_ITEMS);
   const [sellingPrice, setSellingPrice] = useState<number>(340);
   const [costShockPct, setCostShockPct] = useState<number>(0);
   const [monthlyVolume, setMonthlyVolume] = useState<number>(1800);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const loadDishesAndStock = useCallback(async () => {
+    if (!getAccessToken()) return;
+    try {
+      const [menuRes, invRes] = await Promise.allSettled([
+        backendService.getMenu({ outletId: activeOutletId }),
+        backendService.getInventory(activeOutletId),
+      ]);
+      if (menuRes.status === 'fulfilled') {
+        const list: any[] = Array.isArray(menuRes.value)
+          ? menuRes.value
+          : menuRes.value?.items || menuRes.value?.menuItems || [];
+        const mapped = list.map((m: any) => ({
+          id: m._id || m.id,
+          name: m.name || 'Menu Item',
+          category: m.category || 'Main Course',
+          description: m.description || 'Standard recipe portion linked to live menu.',
+          price: Number(m.price || 0),
+          kitchenStation: m.kitchenStation || 'Main Kitchen',
+        }));
+        setMenuDishes(mapped);
+        if (mapped.length > 0) {
+          setSelectedDishId((prev) => {
+            const exists = mapped.find((d) => d.id === prev);
+            const target = exists || mapped[0];
+            if (!exists) setSellingPrice(target.price || 340);
+            return target.id;
+          });
+        } else {
+          setSelectedDishId('');
+          setBomItems([]);
+        }
+      }
+      if (invRes.status === 'fulfilled') {
+        const ilist: any[] = Array.isArray(invRes.value)
+          ? invRes.value
+          : invRes.value?.items || invRes.value?.inventory || [];
+        if (ilist.length > 0) {
+          setBomItems(
+            ilist.slice(0, 8).map((it: any, idx: number) => {
+              const stock = Number(it.currentStock ?? it.quantity ?? 0);
+              const min = Number(it.minStockLevel ?? it.reorderLevel ?? 5);
+              return {
+                id: it._id || it.id || `inv-${idx}`,
+                name: it.name || 'Ingredient',
+                spec: it.supplierName ? `Supplier: ${it.supplierName}` : 'Live ERP stock item',
+                category: it.category || 'Pantry',
+                batchQty: 1,
+                unit: it.unit || 'kg',
+                unitCost: Number(it.purchasePrice ?? it.costPerUnit ?? 0),
+                stockQty: stock,
+                stockStatus: stock <= min ? 'Low' : 'Sufficient',
+                trend: '0.0%',
+                trendDir: 'flat',
+              };
+            })
+          );
+        }
+      }
+    } catch {
+      // Keep fallback only when unauthenticated
+    }
+  }, [activeOutletId]);
+
+  useEffect(() => {
+    loadDishesAndStock();
+  }, [loadDishesAndStock]);
+
+  const activeDish = useMemo(() => {
+    if (menuDishes.length > 0) {
+      return menuDishes.find((d) => d.id === selectedDishId) || menuDishes[0];
+    }
+    if (getAccessToken()) {
+      return {
+        id: 'NONE',
+        name: 'No Menu Items Found',
+        category: 'Live Menu',
+        description: 'Add dishes in Menu Engineering to compute real BOM & margin analytics.',
+        price: 0,
+        kitchenStation: 'Main Kitchen',
+      };
+    }
+    return {
+      id: 'BTR-CHK-702',
+      name: 'Butter Chicken Combo Box',
+      category: 'Clay Oven • Main',
+      description: 'Standard portions include 2 Rumali Rotis + 150g Jeera Basmati Pulao + Pickled Pearl Onions.',
+      price: 340,
+      kitchenStation: 'Clay Oven',
+    };
+  }, [menuDishes, selectedDishId]);
+
+  const handleSelectDish = (dishId: string) => {
+    setSelectedDishId(dishId);
+    const found = menuDishes.find((d) => d.id === dishId);
+    if (found && found.price > 0) {
+      setSellingPrice(found.price);
+    }
+  };
 
   const batchPax = 10;
 
@@ -203,15 +312,8 @@ export default function MenuEngineeringRecipeCosting() {
   };
 
   return (
-    <DashboardLayout allowedRoles={['restaurant_owner', 'super_admin', 'branch_manager']}>
-      <div
-        className="min-vh-100 p-2 p-md-4 rounded-4"
-        style={{
-          backgroundColor: '#070D18',
-          color: '#E2E8F0',
-          fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-        }}
-      >
+    <DashboardLayout allowedRoles={['restaurant_owner', 'super_admin', 'branch_manager']} darkTheme>
+      <div>
         {/* Toast Alert */}
         {toastMessage && (
           <div
@@ -238,7 +340,7 @@ export default function MenuEngineeringRecipeCosting() {
                 style={{ width: '8px', height: '8px', backgroundColor: '#10B981', boxShadow: '0 0 10px #10B981' }}
               />
               <span className="fw-bold tracking-wider" style={{ fontSize: '11px', color: '#10B981', letterSpacing: '1px' }}>
-                TELEMETRY LIVE FEED &bull; DISH_BOM: BTR-CHK-702
+                TELEMETRY LIVE FEED &bull; DISH_BOM: {activeDish.id.slice(-8).toUpperCase()}
               </span>
             </div>
             <h1 className="fw-bold text-white mb-1" style={{ fontSize: '28px', letterSpacing: '-0.5px' }}>
@@ -284,7 +386,7 @@ export default function MenuEngineeringRecipeCosting() {
                   className="badge px-2.5 py-1 rounded-pill fw-bold"
                   style={{ backgroundColor: 'rgba(230, 57, 70, 0.18)', color: '#FF6B6B', fontSize: '11px' }}
                 >
-                  Clay Oven &bull; Main
+                  {activeDish.category}
                 </span>
                 <span
                   className="badge px-2.5 py-1 rounded-pill fw-bold"
@@ -293,17 +395,32 @@ export default function MenuEngineeringRecipeCosting() {
                   {bcgStatus.badge}
                 </span>
                 <span className="badge px-2.5 py-1 rounded-pill fw-semibold" style={{ backgroundColor: '#1E293B', color: '#94A3B8', fontSize: '11px' }}>
-                  Rev v4.2
+                  {activeDish.kitchenStation}
                 </span>
                 <span className="badge px-2.5 py-1 rounded-pill font-monospace" style={{ backgroundColor: '#131B2E', color: '#64748B', fontSize: '11px' }}>
-                  SKU: BTR-CHK-702
+                  ID: {activeDish.id.slice(-8).toUpperCase()}
                 </span>
               </div>
+              {menuDishes.length > 0 && (
+                <div className="mb-2" style={{ maxWidth: '340px' }}>
+                  <select
+                    className="form-select form-select-sm"
+                    value={activeDish.id}
+                    onChange={(e) => handleSelectDish(e.target.value)}
+                  >
+                    {menuDishes.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} (₹{d.price})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <h2 className="fw-bold text-white mb-1" style={{ fontSize: '24px' }}>
-                Butter Chicken Combo Box
+                {activeDish.name}
               </h2>
               <p className="mb-0" style={{ fontSize: '12.5px', color: '#94A3B8' }}>
-                Standard portions include 2 Rumali Rotis + 150g Jeera Basmati Pulao + Pickled Pearl Onions.
+                {activeDish.description}
               </p>
             </div>
 
@@ -339,12 +456,12 @@ export default function MenuEngineeringRecipeCosting() {
         <div className="row g-3 mb-4">
           {/* Card 1: Selling Price */}
           <div className="col-12 col-sm-6 col-xl-3">
-            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
-              <div className="d-flex align-items-center justify-content-between mb-2">
+            <div className="p-4 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center justify-content-between mb-3">
                 <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
                   Selling Price (Menu)
                 </span>
-                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(99, 102, 241, 0.15)', color: '#818CF8', fontSize: '11px' }}>
+                <span className="badge rounded-pill px-2 py-1 fw-bold" style={{ backgroundColor: 'rgba(99, 102, 241, 0.15)', color: '#818CF8', fontSize: '11px' }}>
                   Tier A
                 </span>
               </div>
@@ -362,12 +479,12 @@ export default function MenuEngineeringRecipeCosting() {
 
           {/* Card 2: Theoretical Food Cost */}
           <div className="col-12 col-sm-6 col-xl-3">
-            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
-              <div className="d-flex align-items-center justify-content-between mb-2">
+            <div className="p-4 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center justify-content-between mb-3">
                 <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
                   Theoretical Food Cost
                 </span>
-                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10B981', fontSize: '11px' }}>
+                <span className="badge rounded-pill px-2 py-1 fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10B981', fontSize: '11px' }}>
                   {foodCostPct}% of Menu
                 </span>
               </div>
@@ -385,12 +502,12 @@ export default function MenuEngineeringRecipeCosting() {
 
           {/* Card 3: Gross Margin Contribution */}
           <div className="col-12 col-sm-6 col-xl-3">
-            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
-              <div className="d-flex align-items-center justify-content-between mb-2">
+            <div className="p-4 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center justify-content-between mb-3">
                 <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
                   Gross Margin Contribution
                 </span>
-                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10B981', fontSize: '11px' }}>
+                <span className="badge rounded-pill px-2 py-1 fw-bold" style={{ backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#10B981', fontSize: '11px' }}>
                   {grossMarginPct}% Margin
                 </span>
               </div>
@@ -408,12 +525,12 @@ export default function MenuEngineeringRecipeCosting() {
 
           {/* Card 4: Wastage Variance */}
           <div className="col-12 col-sm-6 col-xl-3">
-            <div className="p-3.5 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
-              <div className="d-flex align-items-center justify-content-between mb-2">
+            <div className="p-4 rounded-4 h-100" style={{ backgroundColor: '#0D1424', border: '1px solid #1E293B' }}>
+              <div className="d-flex align-items-center justify-content-between mb-3">
                 <span className="fw-semibold text-uppercase" style={{ fontSize: '11px', color: '#94A3B8' }}>
                   Wastage &amp; Shrinkage Variance
                 </span>
-                <span className="badge rounded-pill px-2 py-0.5 fw-bold" style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#F59E0B', fontSize: '11px' }}>
+                <span className="badge rounded-pill px-2 py-1 fw-bold" style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#F59E0B', fontSize: '11px' }}>
                   +0.9% Deviation
                 </span>
               </div>
