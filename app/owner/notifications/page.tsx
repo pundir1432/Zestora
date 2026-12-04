@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useHospitality } from '@/context/HospitalityContext';
+import { useSocket } from '@/context/SocketContext';
 import { NotificationCategory } from '@/mock/notifications';
+import { backendService } from '@/lib/backendService';
+import { getAccessToken } from '@/lib/api';
 import { BiBell, BiCheckDouble, BiRightArrowAlt, BiErrorCircle, BiCheckCircle, BiInfoCircle } from 'react-icons/bi';
 
 const ALL_CATEGORIES: ('All' | NotificationCategory)[] = [
@@ -24,9 +27,49 @@ const ALL_CATEGORIES: ('All' | NotificationCategory)[] = [
 ];
 
 export default function NotificationCenterPage() {
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useHospitality();
+  const { notifications: fallbackNotifications, markNotificationRead, markAllNotificationsRead } = useHospitality();
+  const { eventTick } = useSocket();
+  const [notifications, setNotifications] = useState<any[]>(fallbackNotifications);
   const [selectedCategory, setSelectedCategory] = useState<'All' | NotificationCategory>('All');
   const [unreadOnly, setUnreadOnly] = useState(false);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const data = await backendService.getNotifications();
+      const list = Array.isArray(data) ? data : data?.notifications || [];
+      if (list.length > 0 || getAccessToken()) {
+        setNotifications(
+          list.map((n: any) => ({
+            id: n._id || n.id,
+            category: n.category || 'New Order',
+            title: n.title || 'System Notification',
+            message: n.message || '',
+            severity: n.severity || 'info',
+            read: !!n.read || !!n.isRead,
+            timestamp: n.createdAt ? new Date(n.createdAt).toLocaleString() : 'Recent',
+            actionHref: n.actionHref,
+            actionLabel: n.actionLabel,
+          }))
+        );
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications, eventTick]);
+
+  const handleMarkRead = async (id: string) => {
+    try {
+      await backendService.markNotificationRead(id);
+    } catch {
+      // fallback
+    }
+    markNotificationRead(id);
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
 
   const filtered = notifications.filter(n => {
     if (selectedCategory !== 'All' && n.category !== selectedCategory) return false;
@@ -128,7 +171,7 @@ export default function NotificationCenterPage() {
               {!n.read && (
                 <button
                   type="button"
-                  onClick={() => markNotificationRead(n.id)}
+                  onClick={() => handleMarkRead(n.id)}
                   className="btn btn-sm btn-outline-secondary"
                 >
                   Mark Read
@@ -137,7 +180,7 @@ export default function NotificationCenterPage() {
               {n.actionHref && (
                 <Link
                   href={n.actionHref}
-                  onClick={() => markNotificationRead(n.id)}
+                  onClick={() => handleMarkRead(n.id)}
                   className="btn btn-sm btn-brand text-white fw-semibold d-flex align-items-center gap-1"
                 >
                   {n.actionLabel || 'Open'} <BiRightArrowAlt size={15} />

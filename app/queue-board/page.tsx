@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useSocket } from '@/context/SocketContext';
+import { backendService } from '@/lib/backendService';
 import {
   BiVolumeFull,
   BiDish,
@@ -55,6 +57,9 @@ const INITIAL_PREP_ORDERS: PreparingKOT[] = [
 ];
 
 export default function QueueBoardTVPage() {
+  const { ringingAlarms, eventTick, isConnected } = useSocket();
+  const [readyOrdersList, setReadyOrdersList] = useState<ReadyOrder[]>(INITIAL_READY_ORDERS);
+  const [prepOrdersList, setPrepOrdersList] = useState<PreparingKOT[]>(INITIAL_PREP_ORDERS);
   const [currentTime, setCurrentTime] = useState<string>('18:42:05');
   const [activeTab, setActiveTab] = useState<'queue' | 'pickup' | 'health'>('queue');
   const [activeCallingToken, setActiveCallingToken] = useState<string>('#K-042');
@@ -62,6 +67,54 @@ export default function QueueBoardTVPage() {
   const [isChiming, setIsChiming] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showOrderTrackerModal, setShowOrderTrackerModal] = useState<boolean>(false);
+
+  const loadQueue = useCallback(async () => {
+    try {
+      const data = await backendService.getKitchenQueue();
+      const list: any[] = Array.isArray(data) ? data : data?.orders || [];
+      if (list.length > 0) {
+        const readyMapped: ReadyOrder[] = list
+          .filter((o) => (o.status || '').toLowerCase() === 'ready')
+          .map((o, idx) => ({
+            token: `#${o.kotNumber || o.orderNumber || 'RDY'}`,
+            type: o.tableNumber ? `Table ${o.tableNumber}` : o.orderType || 'Takeaway',
+            counter: o.tableNumber ? `Table ${o.tableNumber}` : 'Counter 1',
+            badge: idx === 0 ? 'ACTIVE CALL' : 'READY',
+            badgeType: idx === 0 ? 'active' : 'ready',
+            iconType: idx === 0 ? 'speaker' : 'check',
+          }));
+        const prepMapped: PreparingKOT[] = list
+          .filter((o) => ['new', 'accepted', 'preparing', 'cooking'].includes((o.status || '').toLowerCase()))
+          .map((o) => ({
+            kotId: o.kotNumber || 'KOT',
+            token: `#${o.orderNumber || o.kotNumber || 'KOT'}`,
+            estMinutes: o.timer?.remainingSeconds ? Math.max(1, Math.ceil(o.timer.remainingSeconds / 60)) : o.prepTimeMinutes || 10,
+          }));
+        if (readyMapped.length > 0) {
+          setReadyOrdersList(readyMapped);
+          setActiveCallingToken(readyMapped[0].token);
+        }
+        if (prepMapped.length > 0) {
+          setPrepOrdersList(prepMapped);
+        }
+      }
+    } catch {
+      // keep sample orders when offline
+    }
+  }, []);
+
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue, eventTick]);
+
+  useEffect(() => {
+    if (ringingAlarms.length > 0) {
+      const top = ringingAlarms[0];
+      setActiveCallingToken(`#${top.kotNumber || top.orderNumber || 'READY'}`);
+      setCallingCounter(top.tableNumber ? `Table ${top.tableNumber} • Ready for Serve` : 'Counter #1 (Express Pickup)');
+      setIsChiming(true);
+    }
+  }, [ringingAlarms]);
 
   // Live ticking clock
   useEffect(() => {
@@ -367,13 +420,13 @@ export default function QueueBoardTVPage() {
                     className="badge rounded-pill px-3 py-1"
                     style={{ backgroundColor: 'rgba(16, 185, 129, 0.2)', color: '#34D399', fontSize: '12px' }}
                   >
-                    ✓ 6 Orders Ready
+                    ✓ {readyOrdersList.length} Orders Ready {isConnected ? '• Live' : ''}
                   </span>
                 </div>
 
                 {/* 2x3 Grid of Ready Cards */}
                 <div className="row g-3">
-                  {INITIAL_READY_ORDERS.map((ord, idx) => {
+                  {readyOrdersList.map((ord, idx) => {
                     const isActive = ord.badgeType === 'active';
                     const isOnline = ord.badgeType === 'online';
 
@@ -483,13 +536,13 @@ export default function QueueBoardTVPage() {
                     className="badge rounded-pill px-3 py-1"
                     style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#FBBF24', fontSize: '12px' }}
                   >
-                    👨‍🍳 8 Orders in Prep
+                    👨‍🍳 {prepOrdersList.length} Orders in Prep
                   </span>
                 </div>
 
                 {/* 4x2 Grid of Preparing KOT Cards (Figma Match) */}
                 <div className="row g-3">
-                  {INITIAL_PREP_ORDERS.map((kot) => (
+                  {prepOrdersList.map((kot) => (
                     <div key={kot.token} className="col-6 col-sm-3">
                       <div
                         className="p-3 rounded-3 text-center transition-all"

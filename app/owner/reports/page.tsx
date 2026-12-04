@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { useAuth } from '@/context/AuthContext';
 import { useHospitality } from '@/context/HospitalityContext';
 import { reportService } from '@/services';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage } from '@/lib/api';
 import { formatNumber, formatAxisCurrency } from '@/utils/formatters';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { BiBarChartAlt2, BiDownload, BiFilterAlt } from 'react-icons/bi';
@@ -58,9 +61,33 @@ const CHART_DATA = [
 ];
 
 export default function HospitalityReportsPage() {
+  const { currentBranch } = useAuth();
   const { activeTenant, activeProperty, activeOutlet } = useHospitality();
   const [selectedReport, setSelectedReport] = useState<string>('Unified Sales');
   const [dateRange, setDateRange] = useState('Last 7 Days');
+  const [salesGstData, setSalesGstData] = useState<any>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
+
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const fetchSalesGst = useCallback(async () => {
+    setLoadingReport(true);
+    try {
+      const to = new Date().toISOString().split('T')[0];
+      const from = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
+      const data = await backendService.getSalesGstReport({ outletId: activeOutletId, from, to });
+      setSalesGstData(data);
+    } catch {
+      // fallback to mock reportService
+    } finally {
+      setLoadingReport(false);
+    }
+  }, [activeOutletId]);
+
+  useEffect(() => {
+    fetchSalesGst();
+  }, [fetchSalesGst]);
+
   const summary = reportService.getDashboardSummary();
   const ota = reportService.getOtaSummary();
   const gst = reportService.getGstSummary();
@@ -122,8 +149,12 @@ export default function HospitalityReportsPage() {
       <div className="row g-3 mb-4">
         <div className="col-6 col-lg-3">
           <div className="app-card p-3">
-            <div className="text-muted-custom small">Today Gross Sales</div>
-            <div className="fs-4 fw-bold text-navy">₹{formatNumber(summary.todayTotalRevenue)}</div>
+            <div className="text-muted-custom small">
+              {salesGstData ? 'Live Period Gross Sales' : 'Today Gross Sales'} {loadingReport ? '...' : ''}
+            </div>
+            <div className="fs-4 fw-bold text-navy">
+              ₹{formatNumber(salesGstData?.totalSales ?? salesGstData?.grossRevenue ?? summary.todayTotalRevenue)}
+            </div>
           </div>
         </div>
         <div className="col-6 col-lg-3">

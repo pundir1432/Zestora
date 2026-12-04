@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import DashboardLayout from '@/components/layout/DashboardLayout';
 import { SAMPLE_INTEGRATIONS } from '@/data/saasData';
 import { ThirdPartyIntegrationRecord } from '@/types/saas';
+import { backendService } from '@/lib/backendService';
 import {
   BiPlug,
   BiCheckCircle,
@@ -25,6 +26,22 @@ export default function BusinessOwnerIntegrationsPage() {
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
   const [configuring, setConfiguring] = useState<ThirdPartyIntegrationRecord | null>(null);
+
+  const loadIntegrations = useCallback(async () => {
+    try {
+      const data = await backendService.getIntegrations();
+      const list = Array.isArray(data) ? data : data?.integrations || [];
+      if (list.length > 0) {
+        setIntegrations(list);
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadIntegrations();
+  }, [loadIntegrations]);
 
   // Configuration modal fields
   const [apiKey, setApiKey] = useState('sec_live_98124098123abcdef');
@@ -61,17 +78,28 @@ export default function BusinessOwnerIntegrationsPage() {
     );
   };
 
-  const handleSaveConfig = (e: React.FormEvent) => {
+  const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!configuring) return;
 
-    setIntegrations((prev) =>
-      prev.map((i) =>
-        i.id === configuring.id
-          ? { ...i, isConnected: true, syncStatus: 'Operational', lastSyncTime: 'Just now' }
-          : i
-      )
+    const updated = integrations.map((i) =>
+      i.id === configuring.id
+        ? { ...i, isConnected: true, syncStatus: 'Operational', lastSyncTime: 'Just now' }
+        : i
     );
+    setIntegrations(updated as any);
+    try {
+      await backendService.updateIntegrations({
+        providerId: configuring.id,
+        name: configuring.name,
+        isConnected: true,
+        apiKey,
+        merchantId,
+        webhookUrl,
+      });
+    } catch {
+      // fallback
+    }
     alert(`${configuring.name} API credentials verified & webhook active!`);
     setConfiguring(null);
   };

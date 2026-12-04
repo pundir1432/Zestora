@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useHospitality } from '@/context/HospitalityContext';
+import { useSocket } from '@/context/SocketContext';
 import { ReadyBoardStage } from '@/mock/orders';
+import { backendService } from '@/lib/backendService';
 import {
   BiTv,
   BiTimeFive,
@@ -24,12 +26,63 @@ const STAGES: { key: ReadyBoardStage; labelEn: string; labelHi: string; headerBg
 ];
 
 export default function OrderReadyBoardPage() {
-  const { readyBoardOrders, advanceOrderStage, activeOutlet, language, toggleLanguage } = useHospitality();
+  const { readyBoardOrders: fallbackOrders, advanceOrderStage, activeOutlet, language, toggleLanguage } = useHospitality();
+  const { ringingAlarms, acknowledgeAlarm, eventTick, isConnected } = useSocket();
+  const [liveQueueOrders, setLiveQueueOrders] = useState<any[]>([]);
   const [tvOnlyMode, setTvOnlyMode] = useState(false);
   const [lastChimeToken, setLastChimeToken] = useState<string | null>(null);
 
-  const handleAdvance = (id: string, token: string, next: ReadyBoardStage) => {
-    advanceOrderStage(id, next);
+  const fetchReadyBoard = useCallback(async () => {
+    try {
+      const data = await backendService.getKitchenQueue();
+      const list = Array.isArray(data) ? data : data?.orders || [];
+      if (list.length > 0) {
+        const mapped = list.map((o: any) => {
+          const s = (o.status || '').toLowerCase();
+          const stage: ReadyBoardStage =
+            s === 'ready' ? 'READY' : s === 'completed' || s === 'served' ? 'SERVED' : s === 'preparing' ? 'PREPARING' : 'NEW';
+          return {
+            id: o._id || o.id,
+            tokenNumber: o.kotNumber || o.orderNumber || 'KOT',
+            orderNumber: o.orderNumber || o.kotNumber || 'ORD',
+            customerShortName: o.customerName || (o.tableNumber ? `Table ${o.tableNumber}` : 'Guest'),
+            orderType: o.orderType === 'takeaway' ? 'Takeaway' : 'Dine-In',
+            sourceLabel: o.tableNumber || 'Counter',
+            stage,
+            priority: o.timer?.isOverdue ? 'Rush' : 'Normal',
+            items: (o.items || []).map((i: any) => ({ name: i.name || i.menuItemId?.name || 'Item', qty: i.quantity || 1 })),
+            elapsedMinutes: o.timer?.elapsedSeconds ? Math.floor(o.timer.elapsedSeconds / 60) : 1,
+          };
+        });
+        setLiveQueueOrders(mapped);
+      }
+    } catch {
+      // Fallback to context mock data
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchReadyBoard();
+  }, [fetchReadyBoard, eventTick]);
+
+  const readyBoardOrders = liveQueueOrders.length > 0 ? liveQueueOrders : fallbackOrders;
+
+  const handleAdvance = async (id: string, token: string, next: ReadyBoardStage) => {
+    try {
+      if (next === 'PREPARING') {
+        await backendService.startKitchenOrder(id, 15);
+      } else if (next === 'READY') {
+        await backendService.markOrderReady(id);
+      } else if (next === 'SERVED') {
+        const alarm = ringingAlarms.find((a) => a.orderId === id);
+        if (alarm) {
+          await acknowledgeAlarm(alarm.id, true);
+        }
+      }
+      await fetchReadyBoard();
+    } catch {
+      advanceOrderStage(id, next);
+    }
     if (next === 'READY') {
       setLastChimeToken(token);
       setTimeout(() => setLastChimeToken(null), 4000);
@@ -64,7 +117,7 @@ export default function OrderReadyBoardPage() {
                 {language === 'en' ? 'ORDER READY BOARD' : 'ऑर्डर रेडी बोर्ड'}
               </h4>
               <span className="badge bg-success rounded-pill px-3 py-1" style={{ fontSize: '11px' }}>
-                LIVE TV STREAM
+                {isConnected ? 'LIVE SOCKET STREAM' : 'LIVE TV STREAM'}
               </span>
             </div>
             <div className="text-white-50 small">
@@ -150,7 +203,7 @@ export default function OrderReadyBoardPage() {
                       <div className="text-center text-white-50 py-5 small">No orders in this stage</div>
                     ) : (
                       stageOrders.map(ord => {
-                        const next = nextStageMap[ord.stage];
+                        const next = nextStageMap[ord.stage as ReadyBoardStage];
                         return (
                           <div
                             key={ord.id}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { SAMPLE_STAFF } from '@/data/staffData';
 import { StaffMember, StaffRole } from '@/types/staff';
@@ -8,6 +8,8 @@ import { useAuth } from '@/context/AuthContext';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { formatNumber } from '@/utils/formatters';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiSearch, 
   BiPlus, 
@@ -34,16 +36,73 @@ const ALL_ROLES: StaffRole[] = [
 ];
 
 export default function StaffManagementPage() {
-  const { currentRestaurant } = useAuth();
+  const { currentRestaurant, currentBranch } = useAuth();
   const [staff, setStaff] = useState<StaffMember[]>(SAMPLE_STAFF);
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('All');
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isMatrixOpen, setIsMatrixOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null);
+
+  // OTP Invite Form
+  const [inviteForm, setInviteForm] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    role: 'cashier',
+    maxDiscountPct: 10,
+    canVoidOrder: false,
+  });
+  const [inviteOtpResult, setInviteOtpResult] = useState<string>('');
+
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const loadStaff = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const res = await backendService.getUsers({
+        search: searchTerm.trim() || undefined,
+        role: roleFilter !== 'All' ? roleFilter : undefined,
+        outletId: activeOutletId,
+        page: 1,
+        limit: 50,
+      });
+      const list = Array.isArray(res) ? res : res?.users || res?.items || [];
+      if (list.length > 0 || getAccessToken()) {
+        const mapped: StaffMember[] = list.map((u: any) => ({
+          id: u._id || u.id,
+          name: u.name || 'Staff Member',
+          role: (u.role || 'Cashier') as StaffRole,
+          branchId: u.outletId || activeOutletId || 'branch-1',
+          branchName: u.outletName || currentBranch?.name || 'Main Outlet',
+          email: u.email || '',
+          phone: u.phone || '',
+          salary: Number(u.salary || 22000),
+          joiningDate: u.createdAt ? String(u.createdAt).split('T')[0] : '2026-01-01',
+          status: u.status === 'inactive' || u.status === 'suspended' ? 'inactive' : 'active',
+          shift: u.shift || 'Morning',
+          avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&h=120&q=80',
+        }));
+        setStaff(mapped);
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [searchTerm, roleFilter, activeOutletId, currentBranch?.name]);
+
+  useEffect(() => {
+    loadStaff();
+  }, [loadStaff]);
 
   // Form
   const [formData, setFormData] = useState({
@@ -79,8 +138,29 @@ export default function StaffManagementPage() {
     setIsAddModalOpen(true);
   };
 
-  const handleSaveAdd = (e: React.FormEvent) => {
+  const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    setApiError('');
+    try {
+      const created = await backendService.createUser({
+        name: formData.name,
+        role: formData.role.toLowerCase().replace(' ', '_'),
+        email: formData.email,
+        phone: formData.phone,
+        salary: Number(formData.salary),
+        shift: formData.shift,
+        outletId: activeOutletId,
+      });
+      await loadStaff();
+      setApiNotice(`Added staff member "${formData.name}".`);
+      setTimeout(() => setApiNotice(''), 3000);
+      if (created) {
+        setIsAddModalOpen(false);
+        return;
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Added locally (backend unavailable).'));
+    }
     const newMember: StaffMember = {
       id: `stf-${Date.now()}`,
       name: formData.name,
@@ -99,6 +179,33 @@ export default function StaffManagementPage() {
     setIsAddModalOpen(false);
   };
 
+  const handleSendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setApiError('');
+    setInviteOtpResult('');
+    try {
+      const res = await backendService.createStaffInvite({
+        name: inviteForm.name,
+        phone: inviteForm.phone,
+        email: inviteForm.email || undefined,
+        role: inviteForm.role,
+        outletId: activeOutletId,
+        limits: {
+          maxDiscountPct: Number(inviteForm.maxDiscountPct),
+          canVoidOrder: inviteForm.canVoidOrder,
+        },
+      });
+      const otpHint = res?.otp ? ` (Demo OTP: ${res.otp})` : '';
+      const invId = res?.inviteId || res?._id || res?.id || '';
+      setInviteOtpResult(
+        `OTP Invite dispatched to ${inviteForm.phone}${otpHint}. Staff can verify at /verify-otp${invId ? `?inviteId=${invId}&phone=${encodeURIComponent(inviteForm.phone)}` : `?phone=${encodeURIComponent(inviteForm.phone)}`}`
+      );
+      setApiNotice(`OTP Invite sent to ${inviteForm.name}!`);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Failed to dispatch staff OTP invite.'));
+    }
+  };
+
   const handleOpenEdit = (member: StaffMember) => {
     setSelectedStaff(member);
     setFormData({
@@ -113,9 +220,21 @@ export default function StaffManagementPage() {
     setIsEditModalOpen(true);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaff) return;
+    try {
+      await backendService.updateUser(selectedStaff.id, {
+        name: formData.name,
+        role: formData.role,
+        email: formData.email,
+        phone: formData.phone,
+        salary: Number(formData.salary),
+        shift: formData.shift,
+      });
+    } catch {
+      // fallback
+    }
     setStaff(prev => prev.map(s => s.id === selectedStaff.id ? {
       ...s,
       name: formData.name,
@@ -129,14 +248,16 @@ export default function StaffManagementPage() {
     setIsEditModalOpen(false);
   };
 
-  const handleToggleStatus = (id: string) => {
-    setStaff(prev => prev.map(s => {
-      if (s.id === id) {
-        const next = s.status === 'active' ? 'inactive' : 'active';
-        return { ...s, status: next };
-      }
-      return s;
-    }));
+  const handleToggleStatus = async (id: string) => {
+    const target = staff.find((s) => s.id === id);
+    if (!target) return;
+    const next = target.status === 'active' ? 'inactive' : 'active';
+    try {
+      await backendService.updateUserStatus(id, next);
+    } catch {
+      // fallback
+    }
+    setStaff(prev => prev.map(s => (s.id === id ? { ...s, status: next } : s)));
   };
 
   return (
@@ -150,7 +271,19 @@ export default function StaffManagementPage() {
           </p>
         </div>
 
-        <div className="d-flex align-items-center gap-2">
+        <div className="d-flex align-items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            className="btn btn-outline-primary d-flex align-items-center gap-1 shadow-sm"
+            onClick={() => {
+              setInviteOtpResult('');
+              setIsInviteModalOpen(true);
+            }}
+          >
+            <BiPhone size={18} />
+            <span>Send Staff OTP Invite</span>
+          </button>
+
           <button
             type="button"
             className="btn btn-outline-secondary d-flex align-items-center gap-1 shadow-sm"
@@ -170,6 +303,9 @@ export default function StaffManagementPage() {
           </button>
         </div>
       </div>
+
+      {apiNotice && <div className="alert alert-success py-2 small mb-3">{apiNotice}</div>}
+      {apiError && <div className="alert alert-warning py-2 small mb-3">{apiError}</div>}
 
       {/* Filter and Search Bar */}
       <div className="app-card p-3 mb-4 bg-white">
@@ -534,6 +670,99 @@ export default function StaffManagementPage() {
             </button>
             <button type="submit" className="btn btn-brand text-white">
               Update Details
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {/* Modal: Send Staff OTP Invite */}
+      <Modal
+        isOpen={isInviteModalOpen}
+        onClose={() => setIsInviteModalOpen(false)}
+        title="Invite Staff via SMS / OTP"
+        subtitle="Creates a scoped staff invite verified via /verify-otp"
+        size="md"
+      >
+        <form onSubmit={handleSendInvite}>
+          {inviteOtpResult && (
+            <div className="alert alert-success small py-2 mb-3">{inviteOtpResult}</div>
+          )}
+          <div className="mb-3">
+            <label className="form-label small fw-semibold text-navy">Staff Name</label>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="e.g. Rajesh Verma"
+              value={inviteForm.name}
+              onChange={(e) => setInviteForm({ ...inviteForm, name: e.target.value })}
+              required
+            />
+          </div>
+          <div className="row g-2 mb-3">
+            <div className="col-6">
+              <label className="form-label small fw-semibold text-navy">Phone Number</label>
+              <input
+                type="tel"
+                className="form-control"
+                placeholder="+919876543210"
+                value={inviteForm.phone}
+                onChange={(e) => setInviteForm({ ...inviteForm, phone: e.target.value })}
+                required
+              />
+            </div>
+            <div className="col-6">
+              <label className="form-label small fw-semibold text-navy">Email (Optional)</label>
+              <input
+                type="email"
+                className="form-control"
+                placeholder="staff@restaurant.com"
+                value={inviteForm.email}
+                onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+              />
+            </div>
+          </div>
+          <div className="row g-2 mb-3">
+            <div className="col-6">
+              <label className="form-label small fw-semibold text-navy">Role</label>
+              <select
+                className="form-select"
+                value={inviteForm.role}
+                onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value })}
+              >
+                <option value="branch_manager">Branch Manager</option>
+                <option value="cashier">Cashier</option>
+                <option value="kitchen_staff">Kitchen Staff</option>
+                <option value="waiter">Captain / Waiter</option>
+                <option value="accountant">Accountant</option>
+              </select>
+            </div>
+            <div className="col-6">
+              <label className="form-label small fw-semibold text-navy">Max Discount Limit (%)</label>
+              <input
+                type="number"
+                className="form-control"
+                value={inviteForm.maxDiscountPct}
+                onChange={(e) => setInviteForm({ ...inviteForm, maxDiscountPct: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+          <div className="form-check mb-4">
+            <input
+              type="checkbox"
+              className="form-check-input"
+              id="inviteVoidCheck"
+              checked={inviteForm.canVoidOrder}
+              onChange={(e) => setInviteForm({ ...inviteForm, canVoidOrder: e.target.checked })}
+            />
+            <label className="form-check-label small" htmlFor="inviteVoidCheck">
+              Allow order void / cancellation without manager PIN
+            </label>
+          </div>
+          <div className="d-flex justify-content-end gap-2">
+            <button type="button" className="btn btn-light" onClick={() => setIsInviteModalOpen(false)}>
+              Close
+            </button>
+            <button type="submit" className="btn btn-brand text-white">
+              Dispatch OTP Invite
             </button>
           </div>
         </form>

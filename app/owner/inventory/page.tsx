@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { SAMPLE_STOCK_MOVEMENTS, SAMPLE_PURCHASE_ORDERS } from '@/data/inventoryData';
 import { useAuth } from '@/context/AuthContext';
@@ -9,6 +9,8 @@ import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { formatNumber } from '@/utils/formatters';
 import { inventoryService } from '@/services';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiPackage, 
   BiPlus, 
@@ -25,13 +27,70 @@ import {
 } from 'react-icons/bi';
 
 export default function InventoryPage() {
-  const { inventory, recentDeductions } = useAuth();
+  const { inventory: fallbackInventory, recentDeductions, currentBranch } = useAuth();
+  const [inventory, setInventory] = useState<InventoryItem[]>(fallbackInventory);
+  const [lowStockBackend, setLowStockBackend] = useState<InventoryItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
   const campGear = inventoryService.getCampGearInventory();
   const [activeTab, setActiveTab] = useState<'stock' | 'camp_gear' | 'po' | 'deductions' | 'ledger' | 'expiry'>('stock');
   const [movements, setMovements] = useState<StockMovement[]>(SAMPLE_STOCK_MOVEMENTS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(SAMPLE_PURCHASE_ORDERS);
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
+
+  const activeOutletId = currentBranch?.id && !currentBranch.id.startsWith('branch-') ? currentBranch.id : undefined;
+
+  const loadInventory = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const [invRes, lowRes] = await Promise.allSettled([
+        backendService.getInventory(activeOutletId),
+        backendService.getLowStockInventory(activeOutletId),
+      ]);
+      if (invRes.status === 'fulfilled') {
+        const list = Array.isArray(invRes.value) ? invRes.value : invRes.value?.items || invRes.value?.inventory || [];
+        if (list.length > 0 || getAccessToken()) {
+          const mapped: InventoryItem[] = list.map((it: any) => ({
+            id: it._id || it.id,
+            name: it.name,
+            category: it.category || 'Pantry',
+            currentStock: Number(it.currentStock ?? it.quantity ?? 0),
+            minStockLevel: Number(it.minStockLevel ?? it.reorderLevel ?? 5),
+            unit: it.unit || 'kg',
+            purchasePrice: Number(it.purchasePrice ?? it.costPerUnit ?? 0),
+            supplierName: it.supplierName || 'Local Supplier',
+            supplierContact: it.supplierContact || '',
+            batchNumber: it.batchNumber || 'B-01',
+            expiryDate: it.expiryDate || '',
+            status:
+              Number(it.currentStock ?? it.quantity ?? 0) <= 0
+                ? 'Out of Stock'
+                : Number(it.currentStock ?? it.quantity ?? 0) <= Number(it.minStockLevel ?? it.reorderLevel ?? 5)
+                ? 'Low Stock'
+                : 'In Stock',
+          }));
+          setInventory(mapped);
+        }
+      }
+      if (lowRes.status === 'fulfilled') {
+        const llist = Array.isArray(lowRes.value) ? lowRes.value : lowRes.value?.items || [];
+        if (llist.length > 0 || getAccessToken()) {
+          setLowStockBackend(llist);
+        }
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeOutletId]);
+
+  useEffect(() => {
+    loadInventory();
+  }, [loadInventory]);
 
   // Modals
   const [isStockInOpen, setIsStockInOpen] = useState(false);
@@ -69,20 +128,33 @@ export default function InventoryPage() {
     setIsStockInOpen(true);
   };
 
-  const handleSaveStockIn = (e: React.FormEvent) => {
+  const handleSaveStockIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
+    const qtyNum = Math.abs(Number(stockQty));
+    try {
+      await backendService.adjustInventory(selectedItem.id, qtyNum, stockReason);
+      await loadInventory();
+      setApiNotice(`Adjusted +${qtyNum} ${selectedItem.unit} for ${selectedItem.name}.`);
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch {
+      setInventory((prev) =>
+        prev.map((it) =>
+          it.id === selectedItem.id ? { ...it, currentStock: Number((it.currentStock + qtyNum).toFixed(2)) } : it
+        )
+      );
+    }
 
     const newMov: StockMovement = {
       id: `sm-${Date.now()}`,
       inventoryItemId: selectedItem.id,
       itemName: selectedItem.name,
       type: 'Stock In',
-      quantity: Number(stockQty),
+      quantity: qtyNum,
       unit: selectedItem.unit,
       reason: stockReason,
       date: new Date().toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
-      recordedBy: 'Kavita Reddy',
+      recordedBy: 'Inventory Manager',
     };
     setMovements([newMov, ...movements]);
     setIsStockInOpen(false);
@@ -95,20 +167,33 @@ export default function InventoryPage() {
     setIsStockOutOpen(true);
   };
 
-  const handleSaveStockOut = (e: React.FormEvent) => {
+  const handleSaveStockOut = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
+    const qtyNum = Math.abs(Number(stockQty));
+    try {
+      await backendService.adjustInventory(selectedItem.id, -qtyNum, stockReason);
+      await loadInventory();
+      setApiNotice(`Adjusted -${qtyNum} ${selectedItem.unit} for ${selectedItem.name}.`);
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch {
+      setInventory((prev) =>
+        prev.map((it) =>
+          it.id === selectedItem.id ? { ...it, currentStock: Math.max(0, Number((it.currentStock - qtyNum).toFixed(2))) } : it
+        )
+      );
+    }
 
     const newMov: StockMovement = {
       id: `sm-${Date.now()}`,
       inventoryItemId: selectedItem.id,
       itemName: selectedItem.name,
       type: 'Stock Out',
-      quantity: Number(stockQty),
+      quantity: qtyNum,
       unit: selectedItem.unit,
       reason: stockReason,
       date: new Date().toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
-      recordedBy: 'Chef Harpreet Singh',
+      recordedBy: 'Kitchen Issue',
     };
     setMovements([newMov, ...movements]);
     setIsStockOutOpen(false);

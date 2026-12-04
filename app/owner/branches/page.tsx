@@ -1,11 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useAuth } from '@/context/AuthContext';
+import { useSocket } from '@/context/SocketContext';
 import { Branch } from '@/types/restaurant';
 import { Modal } from '@/components/common/Modal';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { backendService } from '@/lib/backendService';
+import { getApiErrorMessage, getAccessToken } from '@/lib/api';
 import { 
   BiBuilding, 
   BiPlus, 
@@ -21,13 +24,68 @@ import {
 
 export default function BranchesPage() {
   const { currentRestaurant, switchBranch, addBranch, updateBranch, deleteBranch } = useAuth();
-  const branches = currentRestaurant.branches;
+  const { joinOutlet } = useSocket();
+  const [liveBranches, setLiveBranches] = useState<Branch[]>(currentRestaurant.branches);
+  const [properties, setProperties] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [apiNotice, setApiNotice] = useState('');
+
+  const branches = liveBranches;
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedBranch, setSelectedBranch] = useState<Branch | null>(null);
+
+  const loadPropertiesAndOutlets = useCallback(async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const [propsRes, outletsRes] = await Promise.allSettled([
+        backendService.getProperties(),
+        backendService.getOutlets(),
+      ]);
+      if (propsRes.status === 'fulfilled') {
+        const plist = Array.isArray(propsRes.value) ? propsRes.value : propsRes.value?.properties || [];
+        setProperties(plist);
+      }
+      if (outletsRes.status === 'fulfilled') {
+        const olist = Array.isArray(outletsRes.value) ? outletsRes.value : outletsRes.value?.outlets || [];
+        if (olist.length > 0 || getAccessToken()) {
+          const mapped: Branch[] = olist.map((o: any) => ({
+            id: o._id || o.id,
+            name: o.name || 'Outlet',
+            code: o.code || 'OUT-01',
+            restaurantId: currentRestaurant.id,
+            address: o.address || '',
+            city: o.city || 'Bengaluru',
+            pincode: o.pincode || '560001',
+            phone: o.phone || '',
+            managerName: o.managerName || 'Outlet Manager',
+            managerPhone: o.managerPhone || o.phone || '',
+            managerEmail: o.managerEmail || '',
+            openingHours: o.openingHours || '11:00 AM - 11:30 PM',
+            seatingCapacity: Number(o.seatingCapacity || 60),
+            tablesCount: Number(o.tablesCount || 14),
+            status: o.status === 'inactive' ? 'inactive' : 'active',
+            dailyRevenue: 0,
+            activeOrdersCount: 0,
+          }));
+          setLiveBranches(mapped);
+        }
+      }
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, ''));
+    } finally {
+      setLoading(false);
+    }
+  }, [currentRestaurant.id]);
+
+  useEffect(() => {
+    loadPropertiesAndOutlets();
+  }, [loadPropertiesAndOutlets]);
 
   // Form
   const [formData, setFormData] = useState({
@@ -63,23 +121,51 @@ export default function BranchesPage() {
     setIsAddModalOpen(true);
   };
 
-  const handleSaveAdd = (e: React.FormEvent) => {
+  const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    addBranch({
-      name: formData.name,
-      code: formData.code,
-      address: formData.address,
-      city: formData.city,
-      pincode: formData.pincode,
-      phone: formData.phone,
-      managerName: formData.managerName,
-      managerPhone: formData.managerPhone,
-      managerEmail: formData.managerEmail,
-      openingHours: formData.openingHours,
-      seatingCapacity: Number(formData.seatingCapacity),
-      tablesCount: Number(formData.tablesCount),
-      status: 'active',
-    });
+    setApiError('');
+    try {
+      const created = await backendService.createOutlet({
+        name: formData.name,
+        code: formData.code,
+        address: formData.address,
+        city: formData.city,
+        pincode: formData.pincode,
+        phone: formData.phone,
+        managerName: formData.managerName,
+        managerPhone: formData.managerPhone,
+        managerEmail: formData.managerEmail,
+        openingHours: formData.openingHours,
+        seatingCapacity: Number(formData.seatingCapacity),
+        tablesCount: Number(formData.tablesCount),
+        propertyId: properties[0]?._id || properties[0]?.id,
+      });
+      const o = created?.outlet || created;
+      if (o?._id || o?.id) {
+        joinOutlet(o._id || o.id);
+      }
+      await loadPropertiesAndOutlets();
+      setApiNotice(`Outlet "${formData.name}" created on backend.`);
+      setTimeout(() => setApiNotice(''), 3000);
+    } catch (err: any) {
+      setApiError(getApiErrorMessage(err, 'Saved locally (backend unavailable).'));
+      const localCreated = addBranch({
+        name: formData.name,
+        code: formData.code,
+        address: formData.address,
+        city: formData.city,
+        pincode: formData.pincode,
+        phone: formData.phone,
+        managerName: formData.managerName,
+        managerPhone: formData.managerPhone,
+        managerEmail: formData.managerEmail,
+        openingHours: formData.openingHours,
+        seatingCapacity: Number(formData.seatingCapacity),
+        tablesCount: Number(formData.tablesCount),
+        status: 'active',
+      });
+      setLiveBranches((prev) => [...prev, localCreated]);
+    }
     setIsAddModalOpen(false);
   };
 
@@ -102,30 +188,51 @@ export default function BranchesPage() {
     setIsEditModalOpen(true);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBranch) return;
-
-    updateBranch(selectedBranch.id, {
-      name: formData.name,
-      code: formData.code,
-      address: formData.address,
-      city: formData.city,
-      pincode: formData.pincode,
-      phone: formData.phone,
-      managerName: formData.managerName,
-      managerPhone: formData.managerPhone,
-      managerEmail: formData.managerEmail,
-      openingHours: formData.openingHours,
-      seatingCapacity: Number(formData.seatingCapacity),
-      tablesCount: Number(formData.tablesCount),
-    });
+    try {
+      await backendService.updateOutlet(selectedBranch.id, {
+        name: formData.name,
+        code: formData.code,
+        address: formData.address,
+        city: formData.city,
+        pincode: formData.pincode,
+        phone: formData.phone,
+        managerName: formData.managerName,
+        openingHours: formData.openingHours,
+        seatingCapacity: Number(formData.seatingCapacity),
+        tablesCount: Number(formData.tablesCount),
+      });
+      await loadPropertiesAndOutlets();
+    } catch {
+      updateBranch(selectedBranch.id, {
+        name: formData.name,
+        code: formData.code,
+        address: formData.address,
+        city: formData.city,
+        pincode: formData.pincode,
+        phone: formData.phone,
+        managerName: formData.managerName,
+        managerPhone: formData.managerPhone,
+        managerEmail: formData.managerEmail,
+        openingHours: formData.openingHours,
+        seatingCapacity: Number(formData.seatingCapacity),
+        tablesCount: Number(formData.tablesCount),
+      });
+    }
     setIsEditModalOpen(false);
   };
 
-  const handleToggleStatus = (b: Branch) => {
+  const handleToggleStatus = async (b: Branch) => {
     const nextStatus = b.status === 'active' ? 'inactive' : 'active';
+    try {
+      await backendService.updateOutlet(b.id, { status: nextStatus });
+    } catch {
+      // fallback
+    }
     updateBranch(b.id, { status: nextStatus });
+    setLiveBranches((prev) => prev.map((br) => (br.id === b.id ? { ...br, status: nextStatus } : br)));
   };
 
   const handleOpenDelete = (b: Branch) => {
@@ -133,9 +240,15 @@ export default function BranchesPage() {
     setIsDeleteModalOpen(true);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!selectedBranch) return;
+    try {
+      await backendService.deleteOutlet(selectedBranch.id);
+    } catch {
+      // fallback
+    }
     deleteBranch(selectedBranch.id);
+    setLiveBranches((prev) => prev.filter((b) => b.id !== selectedBranch.id));
     setIsDeleteModalOpen(false);
     setSelectedBranch(null);
   };
