@@ -14,7 +14,7 @@ import { useSocket } from '@/context/SocketContext';
 import { MenuItem } from '@/types/menu';
 import { CartItem, Order } from '@/types/order';
 import { backendService } from '@/lib/backendService';
-import { getApiErrorMessage, getAccessToken } from '@/lib/api';
+import { getApiErrorMessage, getAccessToken, resolveMediaUrl } from '@/lib/api';
 import { 
   BiSearch, 
   BiFilterAlt, 
@@ -62,7 +62,7 @@ function PosBillingContent() {
               price: Number(m.price || 0),
               isVeg: m.isVeg !== false,
               isAvailable: m.isAvailable !== false,
-              image: m.image || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=400&h=300&q=80',
+              image: resolveMediaUrl(m.image) || 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=400&h=300&q=80',
               preparationTime: Number(m.prepTimeMinutes || 15),
               kitchenStation: m.kitchenStation || 'Main Kitchen',
             }))

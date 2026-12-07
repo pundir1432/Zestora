@@ -1,7 +1,9 @@
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios';
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-export const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || 'http://localhost:5000';
+const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+export const API_BASE_URL = rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`;
+export const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api$/, '');
+export const SOCKET_URL = (process.env.NEXT_PUBLIC_SOCKET_URL || BACKEND_ORIGIN).trim().replace(/\/+$/, '');
 
 const ACCESS_TOKEN_KEY = 'zestora_access_token';
 const REFRESH_TOKEN_KEY = 'zestora_refresh_token';
@@ -78,7 +80,7 @@ export const api: AxiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 15000,
+  timeout: 30000,
 });
 
 // Public client without auth token for /public/tables/:qrToken endpoints
@@ -87,7 +89,7 @@ export const publicApi: AxiosInstance = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
-  timeout: 15000,
+  timeout: 30000,
 });
 
 // Request interceptor: attach Authorization: Bearer <accessToken>
@@ -177,7 +179,7 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const res = await axios.post(`${API_BASE_URL}/auth/refresh`, { refreshToken });
+        const res = await publicApi.post('/auth/refresh', { refreshToken });
         const newAccessToken = res.data?.accessToken || res.data?.token || res.data?.data?.accessToken;
         const newRefreshToken = res.data?.refreshToken || res.data?.data?.refreshToken || refreshToken;
 
