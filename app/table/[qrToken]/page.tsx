@@ -143,6 +143,8 @@ export default function PublicCustomerTableQrPage() {
     const qrSocket: Socket = io(SOCKET_URL, {
       auth: { qrToken },
       transports: ['websocket', 'polling'],
+      reconnectionAttempts: 5,
+      reconnectionDelay: 2000,
     });
 
     qrSocket.on('connect', () => setSocketConnected(true));

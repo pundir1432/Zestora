@@ -943,10 +943,12 @@ export default function TablesManagementPage() {
                   <div className="d-inline-block p-3 bg-white border rounded-4 shadow-sm mb-3">
                     <QRCodeSVG
                       value={
-                        qrModalTable.qrUrl ||
-                        (typeof window !== 'undefined'
-                          ? `${window.location.origin}/table/${qrModalTable.qrToken || qrModalTable.id}`
-                          : `/table/${qrModalTable.qrToken || qrModalTable.id}`)
+                        typeof window !== 'undefined' && qrModalTable.qrUrl && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(qrModalTable.qrUrl)
+                          ? qrModalTable.qrUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i, window.location.origin)
+                          : qrModalTable.qrUrl ||
+                            (typeof window !== 'undefined'
+                              ? `${window.location.origin}/table/${qrModalTable.qrToken || qrModalTable.id}`
+                              : `/table/${qrModalTable.qrToken || qrModalTable.id}`)
                       }
                       size={200}
                       level="H"
