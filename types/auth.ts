@@ -17,6 +17,8 @@ export interface UserProfile {
   phone: string;
   restaurantId?: string;
   restaurantName?: string;
+  tenantId?: string;
+  backendRole?: string;
   branchId?: string;
   branchName?: string;
 }

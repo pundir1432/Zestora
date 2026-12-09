@@ -604,4 +604,12 @@ export const backendService = {
     const res = await api.post('/identity/consent-grants', data);
     return unwrap(res);
   },
+
+  // ========================
+  // 10. REAL-TIME SUPPORT CHAT
+  // ========================
+  async getChatMessages(params?: { limit?: number; before?: string }) {
+    const res = await api.get('/chat/messages', { params });
+    return res.data;
+  },
 };
