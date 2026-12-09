@@ -300,8 +300,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           roleTitle: meUser.role || mappedRole,
           avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&h=120&q=80',
           phone: meUser.phone || '',
-          restaurantId: meTenant?._id || meTenant?.id || currentRestaurant.id,
+          restaurantId: meTenant?._id || meTenant?.id || meUser.tenantId || currentRestaurant.id,
           restaurantName: meTenant?.name || currentRestaurant.name,
+          tenantId: meUser.tenantId || meTenant?._id || meTenant?.id,
+          backendRole: (meUser.role || '').toLowerCase(),
           branchId: meUser.outletId || currentBranch?.id,
         };
         persistAuthSession(profile, mappedRole);
@@ -501,8 +503,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         roleTitle: backendUser?.role || (realm === 'platform' ? 'Super Admin' : 'Restaurant Owner'),
         avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&h=120&q=80',
         phone: backendUser?.phone || (!identifier.includes('@') ? identifier : ''),
-        restaurantId: backendTenant?._id || backendTenant?.id || currentRestaurant.id,
+        restaurantId: backendTenant?._id || backendTenant?.id || backendUser?.tenantId || currentRestaurant.id,
         restaurantName: backendTenant?.name || backendTenant?.tenantName || currentRestaurant.name,
+        tenantId: backendUser?.tenantId || backendTenant?._id || backendTenant?.id,
+        backendRole: (backendUser?.role || '').toLowerCase(),
         branchId: backendUser?.outletId || currentBranch?.id,
       };
 

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { Navbar } from './Navbar';
+import { SupportChatWidget } from './SupportChatWidget';
 import { useAuth } from '@/context/AuthContext';
 import { useSocket } from '@/context/SocketContext';
 import { UserRole } from '@/types/auth';
@@ -292,6 +293,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           )}
         </main>
       </div>
+      <SupportChatWidget />
     </div>
   );
 };

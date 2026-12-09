@@ -144,8 +144,13 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       socketRef.current.disconnect();
     }
 
+    const realm =
+      typeof window !== 'undefined' && localStorage.getItem('zestora_auth_realm') === 'platform'
+        ? 'platform'
+        : 'tenant';
+
     const socket = io(SOCKET_URL, {
-      auth: { token },
+      auth: { token, realm },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
       reconnectionDelay: 2000,
